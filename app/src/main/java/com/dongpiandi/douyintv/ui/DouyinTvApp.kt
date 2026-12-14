@@ -206,8 +206,8 @@ fun DouyinTvApp(viewModel: MainViewModel) {
             MyHomeSidebar(
                 selectedTab = state.myHomeTab,
                 isLoggedIn = state.isLoggedIn,
-                isSessionCookie = viewModel::hasSessionCookie,
-                onLoggedIn = viewModel::completeLogin,
+                onLogin = viewModel::startLogin,
+                accountChecking = state.accountChecking,
                 profile = state.myProfile,
                 history = state.history,
                 accountHistory = state.accountHistory,
