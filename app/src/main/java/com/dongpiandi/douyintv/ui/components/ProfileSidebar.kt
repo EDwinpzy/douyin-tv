@@ -93,7 +93,6 @@ import com.dongpiandi.douyintv.ui.MyProfileUiState
 import com.dongpiandi.douyintv.ui.WatchLaterUiState
 import com.dongpiandi.douyintv.ui.formatCount
 import com.dongpiandi.douyintv.ui.formatDuration
-import com.dongpiandi.douyintv.ui.screens.LoginScreen
 import com.dongpiandi.douyintv.ui.theme.Accent
 import com.dongpiandi.douyintv.ui.theme.FocusRing
 import com.dongpiandi.douyintv.ui.theme.TextPrimary
@@ -104,8 +103,8 @@ import kotlinx.coroutines.delay
 fun MyHomeSidebar(
     selectedTab: MyHomeTab,
     isLoggedIn: Boolean,
-    isSessionCookie: (String) -> Boolean,
-    onLoggedIn: (String) -> Unit,
+    onLogin: () -> Unit = {},
+    accountChecking: Boolean = false,
     profile: MyProfileUiState,
     history: List<PlaybackHistoryEntry>,
     accountHistory: AccountHistoryUiState,
@@ -144,6 +143,7 @@ fun MyHomeSidebar(
     val watchLaterFocusRequester = remember { FocusRequester() }
     val favoritesFocusRequester = remember { FocusRequester() }
     val profileFocusRequester = remember { FocusRequester() }
+    val accountActionFocusRequester = remember { FocusRequester() }
     val contentFocusRequester = when (selectedTab) {
         MyHomeTab.HISTORY -> historyFocusRequester.takeIf {
             history.isNotEmpty() ||
@@ -183,36 +183,44 @@ fun MyHomeSidebar(
     }
 
     LaunchedEffect(isLoggedIn) {
-        if (!isLoggedIn) return@LaunchedEffect
         delay(80)
+        if (!isLoggedIn) {
+            runCatching { accountActionFocusRequester.requestFocus() }
+            return@LaunchedEffect
+        }
         if (restoreFocusVideoId == null || !focusTargetInList) {
             tabRequesters[selectedTab]?.requestFocus()
         }
     }
 
     SidebarFrame(title = "我的主页", onClose = onClose) {
-        if (!isLoggedIn) {
-            LoginScreen(
-                isSessionCookie = isSessionCookie,
-                onLoggedIn = onLoggedIn,
-                onClose = onClose,
-                embedded = true,
-            )
-            return@SidebarFrame
-        }
-        val currentProfile = profile.profile
+        val currentProfile = profile.profile.takeIf { isLoggedIn }
+        val accountAction = myHomeAccountAction(
+            isLoggedIn = isLoggedIn,
+            profileLoaded = currentProfile != null,
+            profileLoading = profile.loading || accountChecking,
+        )
         ProfileIdentity(
-            name = currentProfile?.nickname ?: "我的抖音",
+            name = currentProfile?.nickname ?: if (isLoggedIn) "我的抖音" else "未登录",
             uniqueId = currentProfile?.uniqueId.orEmpty(),
             avatarUrl = currentProfile?.avatarUrl,
             signature = currentProfile?.signature
                 .orEmpty()
-                .ifBlank { "抖音 TV 登录账号" },
+                .ifBlank {
+                    if (isLoggedIn) "抖音 TV 登录账号" else "登录后同步观看历史、稍后再看和收藏"
+                },
             followerCount = currentProfile?.followerCount,
             followingCount = currentProfile?.followingCount,
             totalFavorited = currentProfile?.totalFavorited,
-            verified = true,
-            onLogout = currentProfile?.let { onLogout },
+            verified = currentProfile != null,
+            accountAction = accountAction,
+            onAccountAction = if (accountAction == MyHomeAccountAction.LOGOUT) {
+                onLogout
+            } else {
+                onLogin
+            },
+            accountActionFocusRequester = accountActionFocusRequester,
+            accountActionDownFocusRequester = tabRequesters.getValue(selectedTab),
         )
         Spacer(Modifier.height(8.dp))
         SidebarTabs(
@@ -223,6 +231,10 @@ fun MyHomeSidebar(
             onSelected = { index -> onTabSelected(tabs[index]) },
         )
         Spacer(Modifier.height(7.dp))
+        if (!isLoggedIn && selectedTab != MyHomeTab.HISTORY) {
+            SidebarEmptyState("登录后查看")
+            return@SidebarFrame
+        }
         when (selectedTab) {
             MyHomeTab.HISTORY -> SidebarVideoList(
                 videos = history.map(PlaybackHistoryEntry::video),
@@ -509,9 +521,11 @@ private fun ProfileIdentity(
     followingCount: Long?,
     totalFavorited: Long?,
     verified: Boolean,
-    onLogout: (() -> Unit)? = null,
+    accountAction: MyHomeAccountAction = MyHomeAccountAction.NONE,
+    onAccountAction: () -> Unit = {},
+    accountActionFocusRequester: FocusRequester? = null,
+    accountActionDownFocusRequester: FocusRequester? = null,
 ) {
-    val logoutFocusRequester = remember { FocusRequester() }
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -540,13 +554,21 @@ private fun ProfileIdentity(
                         tint = Color(0xFFFFC94A),
                     )
                 }
-                if (onLogout != null) {
+                val actionLabel = when (accountAction) {
+                    MyHomeAccountAction.LOGOUT -> "退出登录"
+                    MyHomeAccountAction.LOGIN -> "登录"
+                    MyHomeAccountAction.RE_LOGIN -> "重新登录"
+                    MyHomeAccountAction.NONE -> null
+                }
+                if (actionLabel != null) {
                     Spacer(Modifier.width(6.dp))
                     SidebarPillButton(
-                        label = "退出登录",
-                        focusRequester = logoutFocusRequester,
+                        label = actionLabel,
+                        focusRequester = accountActionFocusRequester,
+                        downFocusRequester = accountActionDownFocusRequester,
+                        primary = accountAction != MyHomeAccountAction.LOGOUT,
                         compact = true,
-                        onClick = onLogout,
+                        onClick = onAccountAction,
                     )
                 }
             }
@@ -1457,6 +1479,7 @@ private fun SidebarPillButton(
     label: String,
     onClick: () -> Unit,
     focusRequester: FocusRequester? = null,
+    downFocusRequester: FocusRequester? = null,
     primary: Boolean = false,
     compact: Boolean = false,
 ) {
@@ -1465,6 +1488,13 @@ private fun SidebarPillButton(
         modifier = Modifier
             .then(
                 if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier,
+            )
+            .then(
+                if (downFocusRequester != null) {
+                    Modifier.focusProperties { down = downFocusRequester }
+                } else {
+                    Modifier
+                },
             )
             .onFocusChanged { focused = it.isFocused }
             .focusable()

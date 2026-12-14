@@ -236,6 +236,7 @@ data class AppUiState(
     val myHomeTab: MyHomeTab = MyHomeTab.HISTORY,
     val loginVisible: Boolean = false,
     val isLoggedIn: Boolean = false,
+    val accountChecking: Boolean = false,
     val shorts: ShortsUiState = ShortsUiState(),
     val engagement: EngagementUiState = EngagementUiState(),
     val favorites: FavoritesUiState = FavoritesUiState(),
@@ -262,6 +263,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var searchJob: Job? = null
     private var pendingVoiceOpenQuery: String? = null
     private var lastSessionValidationAtMs = 0L
+    private var returnToAccountMenuAfterLogin = false
     private val progressCommands = Channel<PlaybackProgressCommand>(capacity = 32)
     private var accountHistoryJob: Job? = null
     private var accountHistoryGeneration = 0L
@@ -359,6 +361,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val normalized = query.trim().take(80)
         if (normalized.isEmpty()) return
         pendingVoiceOpenQuery = normalized.takeIf { openFirstResult }
+        returnToAccountMenuAfterLogin = false
         _state.update {
             it.copy(
                 tab = MainTab.SHORTS,
@@ -1388,6 +1391,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openLogin() {
+        showLogin(returnToAccountMenu = false)
+    }
+
+    fun startLogin() {
+        if (_state.value.isLoggedIn) {
+            logout()
+        }
+        CookieManager.getInstance().removeAllCookies {
+            CookieManager.getInstance().flush()
+            showLogin(returnToAccountMenu = true)
+        }
+    }
+
+    private fun showLogin(returnToAccountMenu: Boolean) {
+        returnToAccountMenuAfterLogin = returnToAccountMenu
         _state.update { it.copy(loginVisible = true, accountMenuVisible = false) }
     }
 
@@ -1395,7 +1413,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         sessionStore.hasSessionCookie(cookieHeader)
 
     fun closeLogin() {
-        _state.update { it.copy(loginVisible = false) }
+        val returnToAccountMenu = returnToAccountMenuAfterLogin
+        returnToAccountMenuAfterLogin = false
+        _state.update {
+            it.copy(
+                loginVisible = false,
+                overlayVisible = it.overlayVisible || returnToAccountMenu,
+                accountMenuVisible = it.accountMenuVisible || returnToAccountMenu,
+            )
+        }
     }
 
     fun completeLogin(cookieHeader: String) {
@@ -1407,12 +1433,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         lastAccountHistoryWriteAtMs = 0L
         playbackProgressWriteTimes.clear()
         resetPreviousPlayback()
-        val myHomeVisible = _state.value.accountMenuVisible
+        val returnToAccountMenu = returnToAccountMenuAfterLogin
+        returnToAccountMenuAfterLogin = false
+        val myHomeVisible = _state.value.accountMenuVisible || returnToAccountMenu
         val myHomeTab = _state.value.myHomeTab
         _state.update {
             it.copy(
                 loginVisible = false,
+                overlayVisible = it.overlayVisible || returnToAccountMenu,
+                accountMenuVisible = it.accountMenuVisible || returnToAccountMenu,
                 isLoggedIn = true,
+                accountChecking = false,
                 shorts = it.shorts.copy(error = null),
                 accountHistory = AccountHistoryUiState(),
                 history = progressStore.history(),
@@ -1451,6 +1482,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         if (!current.isLoggedIn) return
+        if (tab != MyHomeTab.PROFILE) {
+            validateSessionIfNeeded(force = current.myProfile.profile == null)
+        }
         refreshMyHomeTab(tab)
     }
 
@@ -1512,25 +1546,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun validateSessionIfNeeded() {
+    private fun validateSessionIfNeeded(force: Boolean = false) {
         if (!_state.value.isLoggedIn) return
         val now = System.currentTimeMillis()
-        if (now - lastSessionValidationAtMs < SESSION_VALIDATION_INTERVAL_MS) return
+        if (!force && now - lastSessionValidationAtMs < SESSION_VALIDATION_INTERVAL_MS) return
         lastSessionValidationAtMs = now
         refreshSessionFromWebView()
+        _state.update { it.copy(accountChecking = true) }
         viewModelScope.launch {
             runCatching { api.loadSelfProfile() }
                 .onSuccess { profile ->
                     _state.update {
-                        it.copy(
-                            myProfile = it.myProfile.copy(
-                                profile = profile,
-                                error = null,
-                            ),
-                        )
+                        if (!it.isLoggedIn) {
+                            it.copy(accountChecking = false)
+                        } else {
+                            it.copy(
+                                myProfile = it.myProfile.copy(
+                                    profile = profile,
+                                    error = null,
+                                ),
+                                accountChecking = false,
+                            )
+                        }
                     }
                 }
-                .onFailure { error -> handleAuthenticationError(error) }
+                .onFailure { error ->
+                    handleAuthenticationError(error)
+                    _state.update { it.copy(accountChecking = false) }
+                }
         }
     }
 
@@ -1548,6 +1591,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update {
             it.copy(
                 isLoggedIn = false,
+                accountChecking = false,
                 accountMenuVisible = false,
                 loginVisible = false,
                 favorites = FavoritesUiState(),
