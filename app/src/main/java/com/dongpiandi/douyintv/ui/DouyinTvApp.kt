@@ -176,10 +176,6 @@ fun DouyinTvApp(viewModel: MainViewModel) {
                     watchLaterPendingIds = state.watchLater.pendingIds,
                     watchLaterError = state.watchLater.actionError,
                     onToggleWatchLater = viewModel::toggleWatchLater,
-                    followStatusByAuthor = state.follows.statusByAuthor,
-                    followPendingAuthors = state.follows.pendingAuthors,
-                    followError = state.follows.error,
-                    onToggleFollow = viewModel::toggleFollow,
                     seriesLoading = state.series.loading &&
                         state.series.videoId == state.shorts.current?.id,
                     seriesError = state.series.error
