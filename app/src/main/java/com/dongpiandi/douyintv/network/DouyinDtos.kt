@@ -31,6 +31,7 @@ data class AwemeDto(
     val play_progress: PlayProgressDto? = null,
     val history_info: HistoryInfoDto? = null,
     val history_progress_rate: JsonElement? = null,
+    val mix_info: MixInfoDto? = null,
 )
 
 @Serializable

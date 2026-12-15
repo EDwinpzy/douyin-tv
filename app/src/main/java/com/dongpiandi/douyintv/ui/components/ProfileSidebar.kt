@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -507,6 +509,249 @@ private fun SidebarFrame(
                 Spacer(Modifier.height(8.dp))
                 content()
             }
+        }
+    }
+}
+
+@Composable
+fun SeriesPlaylistSidebar(
+    title: String,
+    videos: List<ShortVideo>,
+    progressByVideoId: Map<String, PlaybackProgress>,
+    currentVideoId: String?,
+    loading: Boolean,
+    error: String?,
+    onClose: () -> Unit,
+    onRetry: () -> Unit,
+    onPlay: (ShortVideo) -> Unit,
+) {
+    val firstFocusRequester = remember { FocusRequester() }
+    val currentFocusRequester = remember { FocusRequester() }
+    val listState = rememberLazyListState()
+    val currentIndex = videos.indexOfFirst { it.id == currentVideoId }
+    var initialFocusDone by remember { mutableStateOf(false) }
+
+    LaunchedEffect(loading, error, videos.size, currentIndex) {
+        if (loading || initialFocusDone) return@LaunchedEffect
+        if (videos.isEmpty()) {
+            if (error == null) return@LaunchedEffect
+            delay(80)
+            runCatching { firstFocusRequester.requestFocus() }
+            initialFocusDone = true
+            return@LaunchedEffect
+        }
+        if (currentIndex > 0) {
+            listState.scrollToItem(currentIndex)
+            withFrameNanos { }
+        }
+        delay(80)
+        val target = if (currentIndex >= 0) {
+            currentFocusRequester
+        } else {
+            firstFocusRequester
+        }
+        runCatching { target.requestFocus() }
+        initialFocusDone = true
+    }
+
+    SidebarFrame(
+        title = title.ifBlank { "合集" },
+        onClose = onClose,
+    ) {
+        when {
+            loading && videos.isEmpty() -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = Accent,
+                        strokeWidth = 2.dp,
+                    )
+                }
+            }
+
+            error != null && videos.isEmpty() -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = error,
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                        ),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    SidebarPillButton(
+                        label = "重试",
+                        focusRequester = firstFocusRequester,
+                        onClick = onRetry,
+                    )
+                }
+            }
+
+            videos.isEmpty() -> SidebarEmptyState("该合集没有可播放视频")
+
+            else -> {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    itemsIndexed(
+                        items = videos,
+                        key = { _, video -> video.id },
+                    ) { index, video ->
+                        val requester = remember(video.id) { FocusRequester() }
+                        SeriesEpisodeRow(
+                            video = video,
+                            progress = progressByVideoId[video.id],
+                            playing = video.id == currentVideoId,
+                            focusRequester = when {
+                                video.id == currentVideoId -> currentFocusRequester
+                                index == 0 -> firstFocusRequester
+                                else -> requester
+                            },
+                            onPlay = { onPlay(video) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeriesEpisodeRow(
+    video: ShortVideo,
+    progress: PlaybackProgress?,
+    playing: Boolean,
+    focusRequester: FocusRequester,
+    onPlay: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val rowShape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassSurface(
+                shape = rowShape,
+                style = GlassStyle(
+                    top = if (focused) Color(0xF03C2231) else Color(0xB81A2030),
+                    bottom = if (focused) Color(0xE01D0A13) else Color(0xA60C111B),
+                    border = if (focused) {
+                        Color.White.copy(alpha = 0.94f)
+                    } else {
+                        Color.White.copy(alpha = 0.12f)
+                    },
+                    sheen = Color.White.copy(alpha = if (focused) 0.15f else 0.055f),
+                    shadowAlpha = if (focused) 0.28f else 0.12f,
+                ),
+                elevation = if (focused) 7.dp else 2.dp,
+            )
+            .focusRequester(focusRequester)
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                if (
+                    (event.key == Key.DirectionCenter || event.key == Key.Enter) &&
+                    event.type == KeyEventType.KeyDown
+                ) {
+                    if (event.nativeKeyEvent.repeatCount == 0) onPlay()
+                    true
+                } else {
+                    false
+                }
+            }
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .width(112.dp)
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF11151E)),
+        ) {
+            video.coverUrl?.let { coverUrl ->
+                AsyncImage(
+                    model = coverUrl,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+            if (playing) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Black.copy(alpha = 0.34f),
+                                    Color.Black.copy(alpha = 0.52f),
+                                ),
+                            ),
+                        ),
+                )
+                Text(
+                    text = "播放中",
+                    modifier = Modifier.align(Alignment.Center),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                )
+            }
+            Text(
+                text = formatDuration(progress?.durationMs ?: video.durationMs),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(horizontal = 4.dp, vertical = 3.dp),
+                color = TextPrimary,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 8.5.sp,
+                    lineHeight = 10.sp,
+                ),
+            )
+            VideoProgressBar(
+                progress = progress?.fraction ?: 0f,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(),
+                height = 2.dp,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = video.description.ifBlank { "抖音短视频" },
+                color = if (focused) FocusRing else TextPrimary,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                ),
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = if (playing) "播放中" else buildMetadata(video, progress),
+                color = if (playing) Accent else TextSecondary,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 9.5.sp,
+                    lineHeight = 12.sp,
+                ),
+                fontWeight = if (playing) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

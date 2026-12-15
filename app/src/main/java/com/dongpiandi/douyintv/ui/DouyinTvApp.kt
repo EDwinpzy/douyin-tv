@@ -52,6 +52,7 @@ import com.dongpiandi.douyintv.ui.screens.ShortsScreen
 import com.dongpiandi.douyintv.ui.components.AuthorProfileSidebar
 import com.dongpiandi.douyintv.ui.components.MyHomeSidebar
 import com.dongpiandi.douyintv.ui.components.SearchOverlay
+import com.dongpiandi.douyintv.ui.components.SeriesPlaylistSidebar
 import com.dongpiandi.douyintv.performance.DevicePerformanceProfile
 import com.dongpiandi.douyintv.performance.LocalDevicePerformanceProfile
 import com.dongpiandi.douyintv.ui.theme.Accent
@@ -83,6 +84,7 @@ fun DouyinTvApp(viewModel: MainViewModel) {
                 state.accountMenuVisible -> viewModel.closeAccountMenu()
                 state.livePlayer != null -> viewModel.closeLivePlayer()
                 state.authorVideos.visible -> viewModel.closeAuthorVideos()
+                state.series.visible -> viewModel.closeSeriesPlaylist()
                 state.tab == MainTab.SHORTS && state.engagement.visible ->
                     viewModel.closeComments()
                 state.tab == MainTab.SHORTS && state.overlayVisible -> viewModel.hideOverlay()
@@ -90,6 +92,9 @@ fun DouyinTvApp(viewModel: MainViewModel) {
                     state.shorts.source.isSidebarPlayback &&
                     sidebarReturn != null -> viewModel.restoreSidebarFromPlayback()
                 state.tab == MainTab.SHORTS && state.shorts.source.isSidebarPlayback ->
+                    viewModel.returnToRecommendation()
+                state.tab == MainTab.SHORTS &&
+                    state.shorts.source == ShortsSource.SERIES ->
                     viewModel.returnToRecommendation()
                 else -> {
                     val now = SystemClock.elapsedRealtime()
@@ -136,7 +141,9 @@ fun DouyinTvApp(viewModel: MainViewModel) {
                     engagement = state.engagement,
                     overlayVisible = state.overlayVisible,
                     sidePanelVisible =
-                        state.accountMenuVisible || state.authorVideos.visible,
+                        state.accountMenuVisible ||
+                            state.authorVideos.visible ||
+                            state.series.visible,
                     searchVisible = state.search.visible,
                     isLoggedIn = state.isLoggedIn,
                     onSelectTab = viewModel::selectTab,
@@ -173,6 +180,11 @@ fun DouyinTvApp(viewModel: MainViewModel) {
                     followPendingAuthors = state.follows.pendingAuthors,
                     followError = state.follows.error,
                     onToggleFollow = viewModel::toggleFollow,
+                    seriesLoading = state.series.loading &&
+                        state.series.videoId == state.shorts.current?.id,
+                    seriesError = state.series.error
+                        ?.takeIf { state.series.videoId == state.shorts.current?.id },
+                    onPlaySeries = { viewModel.openSeriesPlaylist() },
                     onOpenAuthor = viewModel::openAuthorVideos,
                     onPlaybackProgress = viewModel::recordPlaybackProgress,
                     onPlaybackResumeConsumed = viewModel::consumePlaybackResume,
@@ -293,6 +305,20 @@ fun DouyinTvApp(viewModel: MainViewModel) {
                     onRetry = viewModel::retrySearch,
                     onLoadMore = viewModel::loadMoreSearch,
                     onPlay = viewModel::playSearchResult,
+                )
+            }
+
+            if (state.series.visible) {
+                SeriesPlaylistSidebar(
+                    title = state.series.title.orEmpty(),
+                    videos = state.series.videos,
+                    progressByVideoId = state.series.progress,
+                    currentVideoId = state.shorts.current?.id,
+                    loading = state.series.loading,
+                    error = state.series.error,
+                    onClose = viewModel::closeSeriesPlaylist,
+                    onRetry = { viewModel.openSeriesPlaylist(force = true) },
+                    onPlay = viewModel::playSeriesEpisode,
                 )
             }
         }

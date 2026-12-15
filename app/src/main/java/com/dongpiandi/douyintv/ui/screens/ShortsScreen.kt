@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -114,6 +115,9 @@ private const val SEEK_FAST_STEP_MS = 10_000L
 private const val SEEK_REPEAT_INTERVAL_MS = 120L
 private const val SEEK_ACCELERATION_AFTER_MS = 1_200L
 private const val AUTHOR_PROFILE_ACTION_INDEX = 4
+private const val SERIES_ACTION_INDEX = 5
+private const val BOTTOM_ACTION_COUNT = 6
+private const val DEFAULT_BOTTOM_ACTION_INDEX = SERIES_ACTION_INDEX
 
 @Composable
 fun ShortsScreen(
@@ -151,6 +155,9 @@ fun ShortsScreen(
     followPendingAuthors: Set<String>,
     followError: String?,
     onToggleFollow: (ShortVideo) -> Unit,
+    seriesLoading: Boolean,
+    seriesError: String?,
+    onPlaySeries: () -> Unit,
     onOpenAuthor: (ShortVideo) -> Unit,
     onPlaybackProgress: (
         videoId: String,
@@ -171,7 +178,7 @@ fun ShortsScreen(
     val retryFocusRequester = remember { FocusRequester() }
     var focusBottomActionsRequested by remember { mutableStateOf(false) }
     var selectedBottomAction by remember {
-        mutableIntStateOf(AUTHOR_PROFILE_ACTION_INDEX)
+        mutableIntStateOf(DEFAULT_BOTTOM_ACTION_INDEX)
     }
     val overlayInteractionSignals = remember { Channel<Unit>(Channel.CONFLATED) }
     var videoFocused by remember { mutableStateOf(false) }
@@ -373,7 +380,7 @@ fun ShortsScreen(
 
     LaunchedEffect(overlayVisible) {
         if (overlayVisible) {
-            selectedBottomAction = AUTHOR_PROFILE_ACTION_INDEX
+            selectedBottomAction = DEFAULT_BOTTOM_ACTION_INDEX
         }
     }
 
@@ -477,6 +484,12 @@ fun ShortsScreen(
 
     LaunchedEffect(watchLaterError) {
         watchLaterError?.takeIf { it.isNotBlank() }?.let { message ->
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    LaunchedEffect(seriesError) {
+        seriesError?.takeIf { it.isNotBlank() }?.let { message ->
             Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
     }
@@ -685,6 +698,7 @@ fun ShortsScreen(
                     followSelected = followStatusByAuthor[followKey]
                         ?: (current.authorFollowStatus > 0),
                     followPending = followKey in followPendingAuthors,
+                    seriesPending = seriesLoading,
                     topFocusRequester = chromeFocusRequester,
                     focusRequester = bottomActionsFocusRequester,
                     selectedAction = selectedBottomAction,
@@ -696,6 +710,7 @@ fun ShortsScreen(
                     onFavoriteClick = { onToggleFavorite(current) },
                     onWatchLaterClick = { onToggleWatchLater(current) },
                     onFollowClick = { onToggleFollow(current) },
+                    onSeriesClick = onPlaySeries,
                     onUserInteraction = { overlayInteractionSignals.trySend(Unit) },
                     onFocusChanged = { bottomActionsFocused = it },
                     onAuthorClick = {
@@ -817,6 +832,7 @@ private fun ShortVideoInfo(
     watchLaterPending: Boolean,
     followSelected: Boolean,
     followPending: Boolean,
+    seriesPending: Boolean,
     topFocusRequester: FocusRequester,
     focusRequester: FocusRequester,
     selectedAction: Int,
@@ -825,6 +841,7 @@ private fun ShortVideoInfo(
     onFavoriteClick: () -> Unit,
     onWatchLaterClick: () -> Unit,
     onFollowClick: () -> Unit,
+    onSeriesClick: () -> Unit,
     onUserInteraction: () -> Unit,
     onFocusChanged: (Boolean) -> Unit,
     onAuthorClick: () -> Unit,
@@ -921,7 +938,7 @@ private fun ShortVideoInfo(
                             if (event.type == KeyEventType.KeyDown) {
                                 val step = if (event.key == Key.DirectionLeft) -1 else 1
                                 onSelectedActionChange(
-                                    Math.floorMod(selectedAction + step, 5),
+                                    Math.floorMod(selectedAction + step, BOTTOM_ACTION_COUNT),
                                 )
                             }
                             true
@@ -948,6 +965,7 @@ private fun ShortVideoInfo(
                                     1 -> onFavoriteClick()
                                     2 -> onWatchLaterClick()
                                     3 -> onFollowClick()
+                                    SERIES_ACTION_INDEX -> onSeriesClick()
                                     else -> onAuthorClick()
                                 }
                             }
@@ -971,7 +989,12 @@ private fun ShortVideoInfo(
             VideoActionItem(
                 icon = if (favoriteSelected) Icons.Filled.Star else Icons.Outlined.Star,
                 label = when {
-                    favoritePending -> "处理中"
+                    favoritePending -> "处理"
+                    favoriteSelected -> "收藏"
+                    else -> "收藏"
+                },
+                semanticsLabel = when {
+                    favoritePending -> "正在收藏"
                     favoriteSelected -> "已收藏"
                     else -> "收藏"
                 },
@@ -986,8 +1009,8 @@ private fun ShortVideoInfo(
                     Icons.Outlined.WatchLaterOutlined
                 },
                 label = when {
-                    watchLaterPending -> "处理中"
-                    watchLaterSelected -> "已稍后"
+                    watchLaterPending -> "处理"
+                    watchLaterSelected -> "稍后"
                     else -> "稍后"
                 },
                 semanticsLabel = if (watchLaterSelected) {
@@ -1002,7 +1025,12 @@ private fun ShortVideoInfo(
             VideoActionItem(
                 icon = if (followSelected) Icons.Filled.Check else Icons.Outlined.PersonAdd,
                 label = when {
-                    followPending -> "处理中"
+                    followPending -> "处理"
+                    followSelected -> "关注"
+                    else -> "关注"
+                },
+                semanticsLabel = when {
+                    followPending -> "正在关注"
                     followSelected -> "已关注"
                     else -> "关注"
                 },
@@ -1013,7 +1041,14 @@ private fun ShortVideoInfo(
             VideoActionItem(
                 icon = Icons.Outlined.Home,
                 label = "主页",
-                focused = actionsFocused && selectedAction == 4,
+                focused = actionsFocused && selectedAction == AUTHOR_PROFILE_ACTION_INDEX,
+                modifier = Modifier.weight(1f),
+            )
+            VideoActionItem(
+                icon = Icons.AutoMirrored.Outlined.PlaylistPlay,
+                label = if (seriesPending) "处理" else "合集",
+                semanticsLabel = if (seriesPending) "正在识别合集" else "播放合集",
+                focused = actionsFocused && selectedAction == SERIES_ACTION_INDEX,
                 modifier = Modifier.weight(1f),
             )
         }

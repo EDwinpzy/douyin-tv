@@ -43,6 +43,7 @@ enum class ShortsSource {
     WATCH_LATER,
     AUTHOR,
     SEARCH,
+    SERIES,
 }
 
 enum class MyHomeTab {
@@ -155,6 +156,16 @@ data class FollowUiState(
     val error: String? = null,
 )
 
+data class SeriesUiState(
+    val videoId: String = "",
+    val loading: Boolean = false,
+    val visible: Boolean = false,
+    val title: String? = null,
+    val videos: List<ShortVideo> = emptyList(),
+    val progress: Map<String, PlaybackProgress> = emptyMap(),
+    val error: String? = null,
+)
+
 data class AuthorVideosUiState(
     val visible: Boolean = false,
     val authorSecUid: String = "",
@@ -243,6 +254,7 @@ data class AppUiState(
     val watchLater: WatchLaterUiState = WatchLaterUiState(),
     val accountHistory: AccountHistoryUiState = AccountHistoryUiState(),
     val follows: FollowUiState = FollowUiState(),
+    val series: SeriesUiState = SeriesUiState(),
     val history: List<PlaybackHistoryEntry> = emptyList(),
     val myProfile: MyProfileUiState = MyProfileUiState(),
     val authorVideos: AuthorVideosUiState = AuthorVideosUiState(),
@@ -959,6 +971,196 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadMoreAuthorCollections() {
         loadAuthorCollectionsPage(reset = false)
+    }
+
+    fun openSeriesPlaylist(force: Boolean = false) {
+        val current = _state.value.shorts.current ?: return
+        val series = _state.value.series
+        if (series.loading) return
+        if (!force && series.videoId == current.id && series.videos.isNotEmpty()) {
+            _state.update { it.copy(series = it.series.copy(visible = true, error = null)) }
+            return
+        }
+        _state.update {
+            it.copy(
+                series = SeriesUiState(
+                    videoId = current.id,
+                    loading = true,
+                    visible = true,
+                ),
+            )
+        }
+        viewModelScope.launch {
+            runCatching { resolveCurrentSeries(current) }
+                .onSuccess { playlist ->
+                    if (playlist == null) {
+                        _state.update { state ->
+                            if (state.series.videoId != current.id) {
+                                state
+                            } else {
+                                state.copy(
+                                    series = state.series.copy(
+                                        loading = false,
+                                        error = "未找到与当前视频类似的合集",
+                                    ),
+                                )
+                            }
+                        }
+                        return@onSuccess
+                    }
+                    Log.d(
+                        TAG,
+                        "series playlist ready title=${playlist.title.take(40)} " +
+                            "size=${playlist.videos.size} " +
+                            "firstTitle=${playlist.videos.first().description.take(40)}",
+                    )
+                    _state.update { state ->
+                        if (state.series.videoId != current.id) {
+                            state
+                        } else {
+                            state.copy(
+                                series = state.series.copy(
+                                    loading = false,
+                                    visible = true,
+                                    title = playlist.title,
+                                    videos = playlist.videos,
+                                    progress = progressStore.load(
+                                        playlist.videos.map(ShortVideo::id),
+                                    ),
+                                    error = null,
+                                ),
+                            )
+                        }
+                    }
+                }
+                .onFailure { error ->
+                    _state.update { state ->
+                        if (state.series.videoId != current.id) {
+                            state
+                        } else {
+                            state.copy(
+                                series = state.series.copy(
+                                    loading = false,
+                                    error = error.toDisplayMessage("合集识别失败"),
+                                ),
+                            )
+                        }
+                    }
+                }
+        }
+    }
+
+    private suspend fun resolveCurrentSeries(current: ShortVideo): SeriesPlaylist? {
+        val forced = if (current.collectionId.isNotBlank()) {
+            runCatching { api.loadCollectionVideos(mixId = current.collectionId) }
+                .getOrNull()
+                ?.videos
+                .orEmpty()
+        } else {
+            emptyList()
+        }
+        Log.d(
+            TAG,
+            "series resolve start id=${current.id} " +
+                "collectionId=${current.collectionId.take(24)} " +
+                "officialVideos=${forced.size}",
+        )
+        if (forced.size >= 2) {
+            return SeriesPlaylistResolver.resolve(
+                current = current,
+                candidates = emptyList(),
+                forced = forced,
+            ) ?: SeriesPlaylist(
+                title = current.collectionName.ifBlank { current.description.trim() },
+                videos = forced,
+            )
+        }
+        val currentTitle = SeriesPlaylistResolver.parseTitle(current.description)
+        if (current.authorSecUid.isBlank()) return null
+        val candidates = linkedMapOf<String, ShortVideo>()
+        candidates[current.id] = current
+        var cursor = 0L
+        var page = 0
+        while (page < SERIES_MAX_PAGES) {
+            val result = api.loadAuthorVideos(authorSecUid = current.authorSecUid, cursor = cursor)
+            result.videos.forEach { video -> candidates[video.id] = video }
+            if (!result.hasMore || result.videos.isEmpty() || result.cursor <= cursor) break
+            cursor = result.cursor
+            page += 1
+        }
+        val official = runCatching {
+            api.loadAuthorCollections(authorSecUid = current.authorSecUid)
+        }.getOrNull()?.collections.orEmpty()
+        val matchedCollection = official.firstOrNull { collection ->
+            SeriesPlaylistResolver.matchesCollectionName(collection.name, currentTitle.base)
+        }
+        val officialVideos = if (matchedCollection == null) {
+            emptyList()
+        } else {
+            runCatching { api.loadCollectionVideos(mixId = matchedCollection.id) }
+                .getOrNull()
+                ?.videos
+                .orEmpty()
+        }
+        Log.d(
+            TAG,
+            "series resolve candidates=${candidates.size} " +
+                "collections=${official.size} matched=${matchedCollection?.name.orEmpty()} " +
+                "officialVideos=${officialVideos.size} " +
+                "base=${currentTitle.base.take(40)}",
+        )
+        return SeriesPlaylistResolver.resolve(
+            current = current,
+            candidates = candidates.values.toList(),
+            forced = officialVideos,
+        )
+    }
+
+    fun playSeriesEpisode(video: ShortVideo) {
+        val sourceVideos = _state.value.series.videos
+        if (sourceVideos.none { it.id == video.id }) return
+        val queue = buildShortsPlaybackQueue(
+            video = video,
+            sourceVideos = sourceVideos,
+            reverseOrder = false,
+        )
+        val localProgress = progressStore.load(listOf(video.id))[video.id]
+        val resumePosition = resumePositionMs(
+            local = localProgress,
+            remotePositionMs = video.remoteProgressMs,
+            durationMs = localProgress?.durationMs?.takeIf { it > 0L }
+                ?: video.durationMs,
+        )
+        _state.update {
+            it.copy(
+                tab = MainTab.SHORTS,
+                overlayVisible = false,
+                engagement = EngagementUiState(),
+                accountMenuVisible = false,
+                authorVideos = it.authorVideos.copy(visible = false),
+                search = it.search.copy(visible = false),
+                recommendationReturn = it.recommendationReturn
+                    ?: it.shorts.takeIf { shorts -> shorts.source == ShortsSource.RECOMMEND },
+                sidebarPlaybackReturn = null,
+                shorts = it.shorts.copy(
+                    videos = queue.videos,
+                    index = queue.index,
+                    page = 0,
+                    source = ShortsSource.SERIES,
+                    loading = false,
+                    paused = false,
+                    error = null,
+                    resumeVideoId = video.id.takeIf { resumePosition > 0L },
+                    resumePositionMs = resumePosition,
+                    resumeToken = it.shorts.resumeToken + 1L,
+                ),
+                series = it.series.copy(visible = false),
+            )
+        }
+    }
+
+    fun closeSeriesPlaylist() {
+        _state.update { it.copy(series = it.series.copy(visible = false)) }
     }
 
     fun playAuthorCollection(collection: VideoCollection) {
@@ -2682,6 +2884,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private companion object {
         const val SESSION_VALIDATION_INTERVAL_MS = 60_000L
+        const val SERIES_MAX_PAGES = 6
         const val DOUYIN_WEB_COOKIE_URL = "https://www.douyin.com"
         const val ACCOUNT_HISTORY_WRITE_CACHE_LIMIT = 500
         const val PLAYBACK_PROGRESS_WRITE_CACHE_LIMIT = 500
