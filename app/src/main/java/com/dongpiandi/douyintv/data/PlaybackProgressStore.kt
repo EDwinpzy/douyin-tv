@@ -149,6 +149,8 @@ class PlaybackProgressStore(context: Context) {
         val authorUid: String = "",
         val authorFollowStatus: Int = 0,
         val remoteProgressMs: Long = 0,
+        val collectionId: String = "",
+        val collectionName: String = "",
     ) {
         fun toShortVideo(): ShortVideo? {
             if (id.isBlank() || playUrls.isEmpty()) return null
@@ -168,6 +170,8 @@ class PlaybackProgressStore(context: Context) {
                 authorUid = authorUid,
                 authorFollowStatus = authorFollowStatus,
                 remoteProgressMs = remoteProgressMs,
+                collectionId = collectionId,
+                collectionName = collectionName,
             )
         }
 
@@ -188,6 +192,8 @@ class PlaybackProgressStore(context: Context) {
                 authorUid = video.authorUid,
                 authorFollowStatus = video.authorFollowStatus,
                 remoteProgressMs = video.remoteProgressMs,
+                collectionId = video.collectionId,
+                collectionName = video.collectionName,
             )
         }
     }

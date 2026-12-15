@@ -53,6 +53,9 @@ class DouyinApi(
         .writeTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
+    private val writeClient = client.newBuilder()
+        .callTimeout(WRITE_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .build()
     private val ttwidMutex = Mutex()
     private val selfUidMutex = Mutex()
     private val csrfMutex = Mutex()
@@ -322,7 +325,6 @@ class DouyinApi(
             body = body,
             referer =
                 "$WEB_HOST/user/self?from_tab_name=main&showTab=watch_later",
-            useWebTransport = false,
             host = WEB_HOST,
         )
         if (responseBody.isBlank()) {
@@ -429,13 +431,11 @@ class DouyinApi(
     ) = withContext(Dispatchers.IO) {
         require(awemeId.isNotBlank()) { "视频标识不能为空" }
         ensureTtwid()
-        val body = json.encodeToString(
-            FavoriteActionPayload.serializer(),
-            FavoriteActionPayload(
-                action = if (favorite) 1 else 0,
-                aweme_id = awemeId,
-            ),
-        )
+        val body = SignedParams()
+            .add("aweme_id", awemeId)
+            .add("action", if (favorite) 1 else 0)
+            .add("aweme_type", 0)
+            .encoded()
         val params = commonWebParams()
         val accountUid = selfUidForWrite()
         val signedParams = params.sign(signer, body)
@@ -517,13 +517,10 @@ class DouyinApi(
         if (targetUid == accountUid) {
             throw ApiException("不能关注自己")
         }
-        val encodedBody = json.encodeToString(
-            FollowUserPayload.serializer(),
-            FollowUserPayload(
-                user_id = targetUid,
-                type = if (follow) 1 else 0,
-            ),
-        )
+        val encodedBody = SignedParams()
+            .add("user_id", targetUid)
+            .add("type", if (follow) 1 else 0)
+            .encoded()
         val params = commonWebParams()
         val signedParams = params.sign(signer, encodedBody)
         val responseBody = sendActionWrite(
@@ -560,29 +557,37 @@ class DouyinApi(
         accountUid: String,
         body: String,
         referer: String,
-        useWebTransport: Boolean = true,
-        host: String = WRITE_HOST,
+        host: String = WEB_HOST,
     ): String {
-        val transport = webTransport
-        if (useWebTransport && transport != null) {
-            return transport.post(
-                path = path,
-                body = body,
-                queryParams = WEB_SEARCH_PARAMS,
-            ).body
-        }
-        val request = writeRequestBuilder(
-            url = "$host$path?" +
-                signedParams +
-                "&uid=" + accountUidParam(accountUid),
-            referer = referer,
-            fetchSite = if (host == WEB_HOST) "same-origin" else "same-site",
+        val response = executeText(
+            directWriteRequest(host, path, signedParams, accountUid, body, referer),
+            allowEmpty = true,
+            httpClient = writeClient,
         )
-            .header("Origin", WEB_HOST)
-            .post(body.toRequestBody(FORM_MEDIA_TYPE))
-            .build()
-        return executeText(request, allowEmpty = true)
+        Log.d(
+            "DouyinTvHistory",
+            "direct write path=$path host=$host bodyLength=${response.length}",
+        )
+        return response
     }
+
+    private suspend fun directWriteRequest(
+        host: String,
+        path: String,
+        signedParams: String,
+        accountUid: String,
+        body: String,
+        referer: String,
+    ): Request = writeRequestBuilder(
+        url = "$host$path?" +
+            signedParams +
+            "&uid=" + accountUidParam(accountUid),
+        referer = referer,
+        fetchSite = if (host == WEB_HOST) "same-origin" else "same-site",
+    )
+        .header("Origin", WEB_HOST)
+        .post(body.toRequestBody(FORM_MEDIA_TYPE))
+        .build()
 
     suspend fun loadAuthorVideos(
         authorSecUid: String,
@@ -1148,9 +1153,10 @@ class DouyinApi(
         request: Request,
         emptyMessage: String = "接口返回为空，请稍后重试",
         allowEmpty: Boolean = false,
+        httpClient: OkHttpClient = client,
     ): String {
         try {
-            client.newCall(request).execute().use { response ->
+            httpClient.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
                     if (request.method == "POST" && response.code in 400..499) {
@@ -1222,6 +1228,12 @@ class DouyinApi(
             authorUid = dto.author?.uid.orEmpty().trim(),
             authorFollowStatus = dto.author?.follow_status ?: 0,
             remoteProgressMs = remotePlaybackProgressMs(dto),
+            collectionId = dto.mix_info?.mix_id?.trim().orEmpty(),
+            collectionName = listOf(
+                dto.mix_info?.mix_name,
+                dto.mix_info?.name,
+                dto.mix_info?.title,
+            ).firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty(),
         )
     }
 
@@ -1373,6 +1385,7 @@ class DouyinApi(
         )
         private val FORM_MEDIA_TYPE = "application/x-www-form-urlencoded".toMediaType()
         private const val CSRF_TOKEN_TTL_MS = 5 * 60_000L
+        private const val WRITE_CALL_TIMEOUT_SECONDS = 20L
     }
 }
 
