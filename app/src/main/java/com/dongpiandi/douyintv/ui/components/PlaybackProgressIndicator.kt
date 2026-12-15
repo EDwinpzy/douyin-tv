@@ -36,12 +36,14 @@ fun PlaybackProgressIndicator(
     LaunchedEffect(player, videoId, fallbackDurationMs) {
         while (true) {
             val duration = player.duration.takeIf { it > 0L } ?: fallbackDurationMs
-            durationMs = duration.coerceAtLeast(0L)
-            progress = if (duration > 0L) {
+            val nextDurationMs = duration.coerceAtLeast(0L)
+            val nextProgress = if (duration > 0L) {
                 (player.currentPosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
             } else {
                 0f
             }
+            if (nextDurationMs != durationMs) durationMs = nextDurationMs
+            if (nextProgress != progress) progress = nextProgress
             delay(1_000L)
         }
     }

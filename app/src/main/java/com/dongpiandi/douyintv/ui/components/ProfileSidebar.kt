@@ -141,6 +141,12 @@ fun MyHomeSidebar(
     val tabRequesters = remember {
         tabs.associateWith { FocusRequester() }
     }
+    val tabLabels = remember { listOf("观看历史", "稍后再看", "我的收藏", "我的主页") }
+    val tabRequesterList = remember { tabs.map { tabRequesters.getValue(it) } }
+    val historyVideos = remember(history) { history.map(PlaybackHistoryEntry::video) }
+    val historyProgress = remember(history) {
+        history.associate { it.video.id to it.progress }
+    }
     val historyFocusRequester = remember { FocusRequester() }
     val watchLaterFocusRequester = remember { FocusRequester() }
     val favoritesFocusRequester = remember { FocusRequester() }
@@ -226,9 +232,9 @@ fun MyHomeSidebar(
         )
         Spacer(Modifier.height(8.dp))
         SidebarTabs(
-            labels = listOf("观看历史", "稍后再看", "我的收藏", "我的主页"),
+            labels = tabLabels,
             selectedIndex = tabs.indexOf(selectedTab),
-            requesters = tabs.map { tabRequesters.getValue(it) },
+            requesters = tabRequesterList,
             downFocusRequester = contentFocusRequester,
             onSelected = { index -> onTabSelected(tabs[index]) },
         )
@@ -239,10 +245,8 @@ fun MyHomeSidebar(
         }
         when (selectedTab) {
             MyHomeTab.HISTORY -> SidebarVideoList(
-                videos = history.map(PlaybackHistoryEntry::video),
-                progressByVideoId = history.associate {
-                    it.video.id to it.progress
-                },
+                videos = historyVideos,
+                progressByVideoId = historyProgress,
                 loading = accountHistory.loading,
                 loadingMore = accountHistory.loadingMore,
                 error = accountHistory.error,

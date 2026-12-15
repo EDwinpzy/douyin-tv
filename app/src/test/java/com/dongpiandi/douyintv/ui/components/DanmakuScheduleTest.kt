@@ -2,6 +2,7 @@ package com.dongpiandi.douyintv.ui.components
 
 import com.dongpiandi.douyintv.model.DanmakuMessage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DanmakuScheduleTest {
@@ -86,5 +87,53 @@ class DanmakuScheduleTest {
         assertEquals("third", lanes.single()[1].message.id)
         assertEquals("first", activeDanmaku(lanes.single(), 1_500L).single().message.id)
         assertEquals("third", activeDanmaku(lanes.single(), 19_500L).single().message.id)
+    }
+
+    @Test
+    fun activeRangeMatchesTheFullScanForEveryPosition() {
+        val messages = List(400) { index ->
+            DanmakuMessage(
+                id = "danmaku-$index",
+                text = "第 $index 条弹幕",
+                offsetMs = index * 370L,
+            )
+        }
+        val lane = scheduleDanmaku(messages, laneCount = 1).single()
+
+        var positionsChecked = 0
+        var positionMs = 0L
+        while (positionMs <= 150_000L) {
+            val expected = lane.filter { scheduled ->
+                positionMs >= scheduled.startMs &&
+                    positionMs < scheduled.startMs + 12_000L
+            }
+            assertEquals(expected, activeDanmaku(lane, positionMs))
+            positionMs += 137L
+            positionsChecked++
+        }
+        assertTrue(positionsChecked > 1_000)
+    }
+
+    @Test
+    fun activeRangeIsEmptyBeforeTheFirstMessageAndAfterTheLast() {
+        val lane = scheduleDanmaku(
+            listOf(DanmakuMessage("only", "唯一", 5_000L)),
+            laneCount = 1,
+        ).single()
+
+        assertTrue(activeDanmakuRange(lane, 4_999L).isEmpty())
+        assertEquals(0..0, activeDanmakuRange(lane, 5_000L))
+        assertTrue(activeDanmakuRange(lane, 17_000L).isEmpty())
+        assertTrue(activeDanmakuRange(emptyList(), 1_000L).isEmpty())
+    }
+
+    @Test
+    fun longMessagesAreTruncatedOnceWhenScheduled() {
+        val lane = scheduleDanmaku(
+            listOf(DanmakuMessage("long", "a".repeat(60), 0L)),
+            laneCount = 1,
+        ).single()
+
+        assertEquals("a".repeat(41) + "…", lane.single().displayText)
     }
 }

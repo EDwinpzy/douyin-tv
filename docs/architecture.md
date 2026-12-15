@@ -39,7 +39,6 @@ MainActivity
 | `ui/components/GlassSurface.kt` | 玻璃表面；低端设备降级为单层渐变与边框 |
 | `ui/screens/ShortsPlaybackEngine.kt` | 短视频 ExoPlayer 与 Media3 预载管理 |
 | `ui/screens/ShortsPreloadPolicy.kt` | 预载窗口与分级缓冲时长 |
-| `ui/screens/ShortsQueuePolicy.kt` | 播放队列的复用、追加与重建判定 |
 | `performance/DevicePerformanceProfile.kt` | 内存/ABI 分档、弹幕刷新、进度写入与预载参数 |
 | `ui/components/DanmakuOverlay.kt` | 跟随播放器时间轴的五轨弹幕 |
 | `ui/components/CommentsPanel.kt` | 评论列表、焦点滚动与返回 |
@@ -74,18 +73,20 @@ MainActivity
 ## 短视频链路
 
 1. ViewModel 拉取推荐页并预取接近列表尾部的下一页。
-2. `ShortsPlaybackEngine` 将当前推荐流维护为同一条 ExoPlayer 播放队列，上下切换只
-   移动队列索引；分页追加时扩展队列，列表被替换时重建。当前地址失败时替换该队列项
-   并尝试下一个候选地址。需要登录态的抖音取流入口只在抖音域内重定向时携带当前会话
-   Cookie；解析到独立媒体 CDN 后改用无 Cookie 的直链播放，避免把会话凭据带到第三方
-   媒体主机。
+2. `ShortsPlaybackEngine` 每次只给 ExoPlayer 一条媒体源：切换视频时优先取
+   `DefaultPreloadManager` 已持有的同一个 `MediaSource`，由播放器直接接管预载的
+   `MediaPeriod`，避免对同一地址再发起一次下载；没有预载源时退回普通 `setMediaItem`。
+   当前地址失败时切换到下一个候选地址。需要登录态的抖音取流入口只在抖音域内重定向时
+   携带当前会话 Cookie；解析到独立媒体 CDN 后改用无 Cookie 的直链播放，避免把会话
+   凭据带到第三方媒体主机。
 3. 短视频媒体通过 128 MiB LRU 短期缓存读取。当前视频进入可播放状态后，Media3
    `DefaultPreloadManager` 按距离分级预热前 1 条和后续视频：标准档后续 4 条，低端档
    后续 2 条；相邻视频优先预热开头 8 秒，切回前一条时可优先从本地缓存读取。
 4. 主播放器使用全屏固定尺寸的 `SurfaceView` 和 `RESIZE_MODE_FIT` 保持原始宽高比，
-   保留硬件叠加层直通路径，避免 TextureView 每帧额外 GPU 合成造成掉帧。切换不替换
-   `MediaSource` 或 Surface，播放队列保留上一帧直到新视频首帧就绪，因此不会露出黑色
-   Surface；连续快速切换只提交最后一次准备请求，避免反复重建硬件解码器。
+   保留硬件叠加层直通路径，避免 TextureView 每帧额外 GPU 合成造成掉帧。切换只替换
+   `MediaSource`，不替换 Surface；`PlayerView` 保持上一帧直到新视频首帧就绪，因此不会
+   露出黑色 Surface；连续快速切换只提交最后一次准备请求，避免反复重建硬件解码器。
+   缓冲时长按设备档位设置：标准档 20–50 秒，低端档 15–30 秒并限制 32 MiB 缓冲。
 5. 播放器错误会显示可聚焦的重试面板；视频结束自动切下一条。
 6. 生命周期进入后台时暂停，恢复前台时仅在没有用户暂停意图时继续播放。
 7. 切换到新视频时并行加载评论和官方弹幕；评论只在该视频的详情面板中展示。

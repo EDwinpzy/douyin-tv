@@ -105,6 +105,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val OVERLAY_AUTO_HIDE_DELAY_MS = 4_000L
+private const val FOCUS_POLL_INTERVAL_MS = 500L
 private const val DANMAKU_HEIGHT_FRACTION = 0.22f
 private const val RAPID_SWITCH_WINDOW_MS = 280L
 private const val RAPID_SWITCH_SETTLE_MS = 220L
@@ -176,15 +177,17 @@ fun ShortsScreen(
     }
     val overlayInteractionSignals = remember { Channel<Unit>(Channel.CONFLATED) }
     var videoFocused by remember { mutableStateOf(false) }
-    var chromeFocused by remember { mutableStateOf(false) }
-    var bottomActionsFocused by remember { mutableStateOf(false) }
+    // Read only inside the auto-hide effect below, so focusing the chrome or the action row does
+    // not invalidate the whole screen and recompose the player surface.
+    val chromeFocusedState = remember { mutableStateOf(false) }
+    val bottomActionsFocusedState = remember { mutableStateOf(false) }
     val performanceProfile = remember(context) {
         DevicePerformanceProfile.detect(context)
     }
     val playbackEngine = remember(context, performanceProfile, isLoggedIn) {
         ShortsPlaybackEngine(
             context = context,
-            preloadForwardCount = performanceProfile.preloadForwardCount,
+            profile = performanceProfile,
         )
     }
     val player = playbackEngine.player
@@ -279,13 +282,12 @@ fun ShortsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(current?.id, activeUrl, state.videos) {
-        if (activeUrl.isNullOrBlank()) {
-            player.stop()
-            player.clearMediaItems()
+    LaunchedEffect(player, current?.id, activeUrl) {
+        val video = current
+        if (video == null || activeUrl.isNullOrBlank()) {
+            playbackEngine.stop()
             return@LaunchedEffect
         }
-        val video = current ?: return@LaunchedEffect
         readyVideoId = null
         val now = SystemClock.elapsedRealtime()
         val rapidSwitch =
@@ -295,17 +297,18 @@ fun ShortsScreen(
         if (rapidSwitch) {
             delay(RAPID_SWITCH_SETTLE_MS)
         }
-        playbackEngine.syncQueue(state.videos, state.index, urlIndex)
-        player.playWhenReady = !state.paused
+        if (playbackEngine.play(video, urlIndex)) {
+            player.playWhenReady = !state.paused
+        }
     }
 
-    LaunchedEffect(state.videos, state.index, readyVideoId) {
+    LaunchedEffect(player, state.videos, state.index, readyVideoId) {
         if (readyVideoId == current?.id) {
             playbackEngine.updatePreloadWindow(state.videos, state.index)
         }
     }
 
-    LaunchedEffect(state.paused) {
+    LaunchedEffect(player, state.paused) {
         player.playWhenReady = !state.paused
         if (state.paused) {
             val video = current
@@ -337,6 +340,7 @@ fun ShortsScreen(
     )
 
     LaunchedEffect(
+        player,
         state.resumeToken,
         state.resumeVideoId,
         state.resumePositionMs,
@@ -400,36 +404,45 @@ fun ShortsScreen(
         }
     }
 
-    LaunchedEffect(
-        overlayVisible,
-        current?.id,
-        state.paused,
-        commentsVisible,
-        sidePanelVisible,
-        searchVisible,
-        chromeFocused,
-        bottomActionsFocused,
-    ) {
+    LaunchedEffect(overlayVisible, current?.id, state.paused, commentsVisible, sidePanelVisible, searchVisible) {
         if (
             !overlayVisible ||
             current == null ||
             state.paused ||
             commentsVisible ||
             sidePanelVisible ||
-            searchVisible ||
-            chromeFocused ||
-            bottomActionsFocused
+            searchVisible
         ) {
             return@LaunchedEffect
         }
-        while (overlayInteractionSignals.tryReceive().isSuccess) {
-            Unit
-        }
+        // Polling keeps the auto-hide timer from restarting on every focus change while the
+        // overlay is already visible, and keeps the overlay up while the chrome or the action row
+        // holds focus. The deadline is tracked manually so that neither a focus change nor a
+        // key press while focus is held restarts it.
+        var lastInteractionAtMs = SystemClock.elapsedRealtime()
+        var wasFocusHeld = false
         while (true) {
-            val interacted = withTimeoutOrNull(OVERLAY_AUTO_HIDE_DELAY_MS) {
+            val focusHeld = chromeFocusedState.value || bottomActionsFocusedState.value
+            while (overlayInteractionSignals.tryReceive().isSuccess) {
+                lastInteractionAtMs = SystemClock.elapsedRealtime()
+            }
+            if (focusHeld) {
+                wasFocusHeld = true
+                delay(FOCUS_POLL_INTERVAL_MS)
+                continue
+            }
+            if (wasFocusHeld) {
+                // Focus just left the chrome or the action row: restart the countdown from now.
+                wasFocusHeld = false
+                lastInteractionAtMs = SystemClock.elapsedRealtime()
+            }
+            val remainingMs = OVERLAY_AUTO_HIDE_DELAY_MS -
+                (SystemClock.elapsedRealtime() - lastInteractionAtMs)
+            if (remainingMs <= 0L) break
+            val interacted = withTimeoutOrNull(remainingMs) {
                 overlayInteractionSignals.receive()
             }
-            if (interacted == null) break
+            if (interacted != null) lastInteractionAtMs = SystemClock.elapsedRealtime()
         }
         focusManager.clearFocus(force = true)
         onHideOverlay()
@@ -655,7 +668,7 @@ fun ShortsScreen(
                     showHeaderActions = !sidePanelVisible,
                     onSearchClick = onSearchClick,
                     downFocusRequester = bottomActionsFocusRequester,
-                    onFocusChanged = { chromeFocused = it },
+                    onFocusChanged = { chromeFocusedState.value = it },
                     showMainNavigation = !state.source.isSidebarPlayback,
                 )
                 Spacer(Modifier.weight(1f))
@@ -695,7 +708,7 @@ fun ShortsScreen(
                     onWatchLaterClick = { onToggleWatchLater(current) },
                     onSeriesClick = onPlaySeries,
                     onUserInteraction = { overlayInteractionSignals.trySend(Unit) },
-                    onFocusChanged = { bottomActionsFocused = it },
+                    onFocusChanged = { bottomActionsFocusedState.value = it },
                     onAuthorClick = {
                         focusBottomActionsRequested = true
                         onOpenAuthor(current)

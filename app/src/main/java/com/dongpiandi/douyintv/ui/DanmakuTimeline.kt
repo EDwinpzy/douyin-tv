@@ -8,7 +8,7 @@ internal fun buildDanmakuTimeline(
 ): List<DanmakuMessage> {
     val maxOffsetMs = durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
     val seenIds = mutableSetOf<String>()
-    val seenSlots = mutableSetOf<String>()
+    val seenSlots = HashSet<String>(official.size.coerceAtLeast(16))
     return official.asSequence()
         .filter { message ->
             message.text.isNotBlank() &&
@@ -23,7 +23,14 @@ internal fun buildDanmakuTimeline(
         .toList()
 }
 
-private fun String.normalizedDanmakuText(): String =
-    replace('\n', ' ')
-        .trim()
-        .replace(Regex("\\s+"), " ")
+private val WHITESPACE_RUN = Regex("\\s+")
+
+private fun String.normalizedDanmakuText(): String {
+    if (isBlank()) return ""
+    val singleLine = replace('\n', ' ').trim()
+    return if (singleLine.any { it.isWhitespace() }) {
+        singleLine.replace(WHITESPACE_RUN, " ")
+    } else {
+        singleLine
+    }
+}

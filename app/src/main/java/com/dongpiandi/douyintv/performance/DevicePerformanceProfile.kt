@@ -9,6 +9,10 @@ internal data class DevicePerformanceProfile(
     val danmakuFrameIntervalMs: Long,
     val playbackProgressIntervalMs: Long,
     val preloadForwardCount: Int,
+    val minBufferMs: Int,
+    val maxBufferMs: Int,
+    val targetBufferBytes: Int,
+    val imageMemoryCachePercent: Double,
 ) {
     companion object {
         fun detect(context: Context): DevicePerformanceProfile {
@@ -45,6 +49,10 @@ internal data class DevicePerformanceProfile(
             danmakuFrameIntervalMs = 33L,
             playbackProgressIntervalMs = 3_000L,
             preloadForwardCount = 4,
+            minBufferMs = 20_000,
+            maxBufferMs = 50_000,
+            targetBufferBytes = -1,
+            imageMemoryCachePercent = 0.2,
         )
 
         internal val LOW_TIER = DevicePerformanceProfile(
@@ -52,6 +60,10 @@ internal data class DevicePerformanceProfile(
             danmakuFrameIntervalMs = 66L,
             playbackProgressIntervalMs = 5_000L,
             preloadForwardCount = 2,
+            minBufferMs = 15_000,
+            maxBufferMs = 30_000,
+            targetBufferBytes = 32 * 1024 * 1024,
+            imageMemoryCachePercent = 0.12,
         )
     }
 }
