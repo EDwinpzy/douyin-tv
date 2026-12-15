@@ -59,4 +59,39 @@ class DanmakuTimelineTest {
             buildDanmakuTimeline(official = emptyList(), durationMs = 30_000),
         )
     }
+
+    @Test
+    fun collapsesWhitespaceRunsAndNewlinesWhenComparingSlots() {
+        val official = listOf(
+            DanmakuMessage("one", "哈哈  哈哈", 1_000),
+            DanmakuMessage("two", "哈哈\n哈哈", 1_000),
+            DanmakuMessage("three", "  哈哈 哈哈  ", 1_000),
+            DanmakuMessage("four", "哈哈 哈哈", 1_000),
+        )
+
+        val timeline = buildDanmakuTimeline(official = official, durationMs = 30_000)
+
+        assertEquals(listOf("four"), timeline.map(DanmakuMessage::id))
+    }
+
+    @Test
+    fun keepsSameTextAtDifferentOffsets() {
+        val official = listOf(
+            DanmakuMessage("one", "同一句", 1_000),
+            DanmakuMessage("two", "同一句", 2_000),
+        )
+
+        val timeline = buildDanmakuTimeline(official = official, durationMs = 30_000)
+
+        assertEquals(listOf("one", "two"), timeline.map(DanmakuMessage::id))
+    }
+
+    @Test
+    fun keepsMessagesWithoutExtraWhitespace() {
+        val official = listOf(DanmakuMessage("one", "紧凑弹幕", 1_000))
+
+        val timeline = buildDanmakuTimeline(official = official, durationMs = 30_000)
+
+        assertEquals(official, timeline)
+    }
 }

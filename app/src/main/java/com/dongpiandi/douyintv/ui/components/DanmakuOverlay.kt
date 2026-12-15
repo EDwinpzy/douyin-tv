@@ -23,10 +23,12 @@ import kotlinx.coroutines.delay
 private const val LANE_COUNT = 5
 private const val TRAVEL_DURATION_MS = 12_000L
 private const val DEFAULT_REFRESH_INTERVAL_MS = 33L
+private const val MAX_TEXT_LENGTH = 42
 
 internal data class ScheduledDanmaku(
     val message: DanmakuMessage,
     val startMs: Long,
+    val displayText: String,
 )
 
 internal fun scheduleDanmaku(
@@ -50,6 +52,7 @@ internal fun scheduleDanmaku(
         lanes[laneIndex] += ScheduledDanmaku(
             message = message,
             startMs = startMs,
+            displayText = message.text.toDisplayText(),
         )
         laneAvailableAtMs[laneIndex] = startMs + TRAVEL_DURATION_MS
     }
@@ -59,9 +62,40 @@ internal fun scheduleDanmaku(
 internal fun activeDanmaku(
     laneMessages: List<ScheduledDanmaku>,
     positionMs: Long,
-): List<ScheduledDanmaku> = laneMessages.filter { scheduled ->
-    positionMs >= scheduled.startMs &&
-        positionMs < scheduled.startMs + TRAVEL_DURATION_MS
+): List<ScheduledDanmaku> {
+    val active = activeDanmakuRange(laneMessages, positionMs)
+    return if (active.isEmpty()) emptyList() else laneMessages.subList(active.first, active.last + 1)
+}
+
+/**
+ * Indices of the messages that are on screen at [positionMs]. A lane is ordered by start time and
+ * every message stays visible for the same duration, so the visible messages are a contiguous
+ * window that can be found without scanning the whole lane on every frame.
+ */
+internal fun activeDanmakuRange(
+    laneMessages: List<ScheduledDanmaku>,
+    positionMs: Long,
+): IntRange {
+    if (laneMessages.isEmpty()) return IntRange.EMPTY
+    val earliestStartMs = positionMs - TRAVEL_DURATION_MS
+    var low = 0
+    var high = laneMessages.size
+    while (low < high) {
+        val middle = (low + high) ushr 1
+        if (laneMessages[middle].startMs <= earliestStartMs) low = middle + 1 else high = middle
+    }
+    var end = low
+    while (end < laneMessages.size && laneMessages[end].startMs <= positionMs) end++
+    return if (low >= end) IntRange.EMPTY else low until end
+}
+
+private fun String.toDisplayText(): String {
+    val singleLine = replace('\n', ' ')
+    return if (singleLine.length > MAX_TEXT_LENGTH) {
+        singleLine.take(MAX_TEXT_LENGTH - 1) + "…"
+    } else {
+        singleLine
+    }
 }
 
 @Composable
@@ -109,12 +143,11 @@ fun DanmakuOverlay(
         val laneHeight = size.height / lanes.size
 
         lanes.forEachIndexed { laneIndex, laneMessages ->
-            activeDanmaku(laneMessages, currentPosition).forEach { scheduled ->
+            for (index in activeDanmakuRange(laneMessages, currentPosition)) {
+                val scheduled = laneMessages[index]
                 val elapsed = (currentPosition - scheduled.startMs).coerceAtLeast(0)
                 val progress = (elapsed.toFloat() / TRAVEL_DURATION_MS).coerceIn(0f, 1f)
-                val text = scheduled.message.text.replace('\n', ' ').let {
-                    if (it.length > 42) it.take(41) + "…" else it
-                }
+                val text = scheduled.displayText
                 val textWidth = textWidthCache.getOrPut(text) {
                     textPaint.measureText(text)
                 }
