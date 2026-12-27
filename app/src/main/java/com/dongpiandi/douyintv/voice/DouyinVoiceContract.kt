@@ -12,6 +12,13 @@ internal enum class DouyinVoiceOperation(
     FAVORITE("favorite"),
     UNFAVORITE("unfavorite"),
     AUTHOR("author"),
+    CLOSE_COMMENT("close_comment"),
+    RECOMMEND("recommend"),
+    LIVE("live"),
+    FAVORITES("favorites"),
+    HISTORY("history"),
+    DANMAKU_ON("danmaku_on"),
+    DANMAKU_OFF("danmaku_off"),
     ;
 
     companion object {

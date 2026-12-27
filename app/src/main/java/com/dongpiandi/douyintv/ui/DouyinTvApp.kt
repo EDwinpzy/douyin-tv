@@ -139,6 +139,7 @@ fun DouyinTvApp(viewModel: MainViewModel) {
                 ShortsScreen(
                     state = state.shorts,
                     engagement = state.engagement,
+                    danmakuEnabled = state.danmakuEnabled,
                     overlayVisible = state.overlayVisible,
                     sidePanelVisible =
                         state.accountMenuVisible ||
