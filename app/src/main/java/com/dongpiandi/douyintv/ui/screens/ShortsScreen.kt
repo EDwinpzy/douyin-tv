@@ -122,6 +122,7 @@ private const val DEFAULT_BOTTOM_ACTION_INDEX = SERIES_ACTION_INDEX
 fun ShortsScreen(
     state: ShortsUiState,
     engagement: EngagementUiState,
+    danmakuEnabled: Boolean,
     overlayVisible: Boolean,
     sidePanelVisible: Boolean,
     searchVisible: Boolean,
@@ -642,7 +643,8 @@ fun ShortsScreen(
 
         if (
             current != null &&
-            !commentsVisible
+            !commentsVisible &&
+            danmakuEnabled
         ) {
             DanmakuOverlay(
                 messages = engagement.danmaku,

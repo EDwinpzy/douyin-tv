@@ -242,6 +242,7 @@ private sealed interface PlaybackProgressCommand {
 
 data class AppUiState(
     val tab: MainTab = MainTab.SHORTS,
+    val danmakuEnabled: Boolean = true,
     val overlayVisible: Boolean = true,
     val accountMenuVisible: Boolean = false,
     val myHomeTab: MyHomeTab = MyHomeTab.HISTORY,
@@ -326,10 +327,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return command.query.isNotBlank()
         }
 
+        return when (command.operation) {
+            DouyinVoiceOperation.CLOSE_COMMENT -> {
+                closeComments()
+                true
+            }
+            DouyinVoiceOperation.RECOMMEND, DouyinVoiceOperation.LIVE -> {
+                val tab = if (command.operation == DouyinVoiceOperation.LIVE) MainTab.LIVE else MainTab.SHORTS
+                closeLivePlayer()
+                closeComments()
+                _state.update {
+                    it.copy(
+                        accountMenuVisible = false,
+                        authorVideos = it.authorVideos.copy(visible = false),
+                        series = it.series.copy(visible = false),
+                        search = it.search.copy(visible = false),
+                    )
+                }
+                selectTab(tab)
+                if (tab == MainTab.SHORTS && _state.value.shorts.source != ShortsSource.RECOMMEND) {
+                    returnToRecommendation()
+                }
+                true
+            }
+            DouyinVoiceOperation.FAVORITES, DouyinVoiceOperation.HISTORY -> {
+                showAccountMenu(
+                    if (command.operation == DouyinVoiceOperation.FAVORITES) MyHomeTab.FAVORITES
+                    else MyHomeTab.HISTORY,
+                )
+                true
+            }
+            DouyinVoiceOperation.DANMAKU_ON, DouyinVoiceOperation.DANMAKU_OFF -> {
+                if (_state.value.tab != MainTab.SHORTS) return false
+                _state.update { it.copy(danmakuEnabled = command.operation == DouyinVoiceOperation.DANMAKU_ON) }
+                true
+            }
+            else -> applyShortVideoVoiceCommand(command.operation)
+        }
+    }
+
+    private fun applyShortVideoVoiceCommand(operation: DouyinVoiceOperation): Boolean {
         val current = _state.value
         val video = current.shorts.current ?: return false
-        if (current.tab != MainTab.SHORTS) return false
-        return when (command.operation) {
+        if (current.tab != MainTab.SHORTS || current.livePlayer != null) return false
+        return when (operation) {
             DouyinVoiceOperation.PLAY -> {
                 setShortPaused(false)
                 true
@@ -362,7 +403,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 openAuthorVideos(video)
                 true
             }
-            DouyinVoiceOperation.SEARCH -> false
+            else -> false
         }
     }
 
