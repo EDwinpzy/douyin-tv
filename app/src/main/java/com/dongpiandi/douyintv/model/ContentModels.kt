@@ -94,19 +94,21 @@ data class UserProfile(
     val followStatus: Int = 0,
 )
 
-data class LiveRoom(
+data class ShortDrama(
     val id: String,
-    val webRid: String,
-    val title: String,
-    val ownerName: String,
-    val ownerAvatarUrl: String?,
+    val name: String,
+    val description: String,
     val coverUrl: String?,
-    val viewerText: String,
+    val episodeCount: Int,
+    val statusText: String,
+    val playCount: Long,
+    val authorName: String,
+    val authorSecUid: String,
+    val authorAvatarUrl: String?,
 )
 
-data class LivePlayback(
-    val roomId: String,
-    val streamUrl: String,
-    val title: String,
-    val ownerName: String,
+data class ShortDramaPage(
+    val dramas: List<ShortDrama>,
+    val offset: Int,
+    val hasMore: Boolean,
 )

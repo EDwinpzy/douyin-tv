@@ -389,64 +389,46 @@ data class ImageDto(
 )
 
 @Serializable
-data class LiveFeedResponse(
+data class SeriesCardFeedResponse(
     val status_code: Int = 0,
-    val data: List<LiveFeedCardDto> = emptyList(),
+    val status_msg: String? = null,
+    val card_list: List<SeriesCardDto>? = null,
+    val has_more: JsonElement? = null,
+    val offset: Int = 0,
 )
 
 @Serializable
-data class LiveFeedCardDto(
-    val data: LiveRoomDto? = null,
+data class SeriesCardDto(
+    val series: SeriesInfoDto? = null,
 )
 
 @Serializable
-data class LiveEnterResponse(
-    val status_code: Int = 0,
-    val data: LiveEnterDataDto? = null,
+data class SeriesInfoDto(
+    val series_id: String = "",
+    val series_name: String = "",
+    val real_name: String = "",
+    val desc: String = "",
+    val cover_url: UrlListDto? = null,
+    val author: SeriesAuthorDto? = null,
+    val stats: SeriesStatsDto? = null,
+    val status: SeriesStatusDto? = null,
 )
 
 @Serializable
-data class LiveEnterDataDto(
-    val status_code: Int = 0,
-    val data: List<LiveRoomDto> = emptyList(),
-)
-
-@Serializable
-data class LiveRoomDto(
-    val id_str: String = "",
-    val title: String = "",
-    val status: Int = 0,
-    val cover: UrlListDto? = null,
-    val owner: LiveOwnerDto? = null,
-    val room_view_stats: LiveViewStatsDto? = null,
-    val stats: LiveStatsDto? = null,
-    val stream_url: LiveStreamDto? = null,
-)
-
-@Serializable
-data class LiveOwnerDto(
+data class SeriesAuthorDto(
     val nickname: String = "",
-    val web_rid: String = "",
-    val avatar: List<String> = emptyList(),
+    val sec_uid: String = "",
+    val avatar_thumb: UrlListDto? = null,
 )
 
 @Serializable
-data class LiveViewStatsDto(
-    val display_short: String = "",
-    val display_middle: String = "",
-    val display_long: String = "",
-    val is_hidden: Boolean = false,
+data class SeriesStatsDto(
+    val play_vv: Long = 0,
+    val updated_to_episode: Int = 0,
+    val total_episode: Int = 0,
 )
 
 @Serializable
-data class LiveStatsDto(
-    val user_count_str: String = "",
-    val total_user_str: String = "",
-)
-
-@Serializable
-data class LiveStreamDto(
-    val hls_pull_url_map: Map<String, String> = emptyMap(),
-    val hls_pull_url: String = "",
-    val flv_pull_url: Map<String, String> = emptyMap(),
+data class SeriesStatusDto(
+    val status_desc: String = "",
 )

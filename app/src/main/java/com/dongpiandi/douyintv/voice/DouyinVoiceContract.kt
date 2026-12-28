@@ -14,7 +14,7 @@ internal enum class DouyinVoiceOperation(
     AUTHOR("author"),
     CLOSE_COMMENT("close_comment"),
     RECOMMEND("recommend"),
-    LIVE("live"),
+    DRAMA("drama"),
     FAVORITES("favorites"),
     HISTORY("history"),
     DANMAKU_ON("danmaku_on"),

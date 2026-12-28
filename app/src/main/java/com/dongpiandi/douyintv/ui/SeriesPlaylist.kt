@@ -14,6 +14,16 @@ internal data class SeriesPlaylist(
     val videos: List<ShortVideo>,
 )
 
+internal fun withDramaEpisodeLabel(video: ShortVideo, episode: Int): ShortVideo {
+    if (SeriesPlaylistResolver.parseTitle(video.description).episode != null) return video
+    val label = "第${episode}集"
+    return video.copy(
+        description = listOf(label, video.description)
+            .filter { it.isNotBlank() }
+            .joinToString(" "),
+    )
+}
+
 internal object SeriesPlaylistResolver {
     private const val MIN_EXACT_KEY_LENGTH = 2
     private const val MIN_PREFIX_KEY_LENGTH = 4

@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.outlined.Theaters
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
@@ -86,7 +86,7 @@ fun TopChrome(
         else -> accountIndex + 1
     }
     val defaultFocusedIndex = when {
-        showMainNavigation && selectedTab == MainTab.LIVE -> 1
+        showMainNavigation && selectedTab == MainTab.DRAMA -> 1
         showMainNavigation -> 0
         showHeaderActions -> searchIndex
         else -> 0
@@ -107,7 +107,7 @@ fun TopChrome(
     fun activate(index: Int) {
         when (index) {
             0 -> onSelectTab(MainTab.SHORTS)
-            1 -> onSelectTab(MainTab.LIVE)
+            1 -> onSelectTab(MainTab.DRAMA)
             searchIndex -> onSearchClick?.invoke()
             accountIndex -> onAccountClick()
         }
@@ -207,12 +207,12 @@ fun TopChrome(
                     focused = menuFocused && focusedIndex == 0,
                 )
                 MainNavTab(
-                    label = "直播",
-                    selected = selectedTab == MainTab.LIVE,
+                    label = "短剧",
+                    selected = selectedTab == MainTab.DRAMA,
                     focused = menuFocused && focusedIndex == 1,
                     icon = {
                         Icon(
-                            imageVector = Icons.Outlined.LiveTv,
+                            imageVector = Icons.Outlined.Theaters,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                         )
