@@ -8,10 +8,10 @@ import com.dongpiandi.douyintv.data.SessionStore
 import com.dongpiandi.douyintv.model.CollectionPage
 import com.dongpiandi.douyintv.model.CommentPage
 import com.dongpiandi.douyintv.model.DanmakuMessage
-import com.dongpiandi.douyintv.model.LivePlayback
-import com.dongpiandi.douyintv.model.LiveRoom
 import com.dongpiandi.douyintv.model.SearchPage
 import com.dongpiandi.douyintv.model.ShortComment
+import com.dongpiandi.douyintv.model.ShortDrama
+import com.dongpiandi.douyintv.model.ShortDramaPage
 import com.dongpiandi.douyintv.model.ShortVideo
 import com.dongpiandi.douyintv.model.UserProfile
 import com.dongpiandi.douyintv.model.VideoCollection
@@ -849,60 +849,31 @@ class DouyinApi(
                 ?: throw ApiException("博主资料暂时不可用")
         }
 
-    suspend fun loadLiveRooms(): List<LiveRoom> = withContext(Dispatchers.IO) {
-        val params = commonLiveParams()
-            .add("request_tag_from", "web")
-            .add("need_map", 1)
-            .add("liveid", 1)
-            .add("is_draw", 1)
-            .add("inner_from_drawer", 0)
-            .add("custom_count", 50)
-            .add("action", "load_more")
-            .add("action_type", "loadmore")
-            .add("enter_source", "web_homepage_hot_web_live_card")
-            .add("source_key", "web_homepage_hot_web_live_card")
-            .add("is_ssr", "true")
-            .add("maxtime", 0)
-        val request = requestBuilder(
-            url = "$LIVE_HOST/webcast/feed/?${params.sign(signer)}",
-            referer = "$LIVE_HOST/",
-        ).get().build()
-        val response = json.decodeFromString<LiveFeedResponse>(executeText(request))
-        if (response.status_code != 0) {
-            throw ApiException("直播列表接口返回 ${response.status_code}")
-        }
-        response.data.mapNotNull { it.data }.mapNotNull(::mapLiveRoom).distinctBy { it.id }
-    }
-
-    suspend fun resolveLiveRoom(room: LiveRoom): LivePlayback = withContext(Dispatchers.IO) {
-        val ttwid = ensureTtwid() ?: throw ApiException("无法初始化直播会话")
+    suspend fun loadShortDramas(
+        offset: Int = 0,
+        count: Int = 16,
+    ): ShortDramaPage = withContext(Dispatchers.IO) {
+        ensureTtwid()
         val params = commonWebParams()
-            .add("app_name", "douyin_web")
-            .add("live_id", "1")
-            .add("device_platform", "web")
-            .add("language", "zh-CN")
-            .add("enter_from", "link_share")
-            .add("web_rid", room.webRid)
-            .add("room_id_str", room.id)
-            .add("enter_source", "")
+            .add("offset", offset.coerceAtLeast(0))
+            .add("count", count.coerceIn(1, 20))
+            .add("content_type", 0)
         val request = requestBuilder(
-            url = "$LIVE_HOST/webcast/room/web/enter/?${params.sign(signer)}",
-            referer = "$LIVE_HOST/${room.webRid}",
-            cookieOverride = mergedCookie(ttwid),
+            url = "$WEB_HOST/aweme/v1/web/series/card/feed/?" + params.sign(signer),
+            referer = "$WEB_HOST/series",
         ).get().build()
-        val response = json.decodeFromString<LiveEnterResponse>(executeText(request))
+        val response = json.decodeFromString<SeriesCardFeedResponse>(executeText(request))
         if (response.status_code != 0) {
-            throw ApiException("直播取流接口返回 ${response.status_code}")
+            throw ApiException(response.status_msg ?: "短剧列表接口返回 ${response.status_code}")
         }
-        val resolved = response.data?.data?.firstOrNull()
-            ?: throw ApiException("直播间当前不可用")
-        val streamUrl = resolveStreamUrl(resolved.stream_url)
-            ?: throw ApiException("直播间没有可用的 HLS 地址")
-        LivePlayback(
-            roomId = room.id,
-            streamUrl = streamUrl,
-            title = resolved.title.ifBlank { room.title },
-            ownerName = resolved.owner?.nickname.orEmpty().ifBlank { room.ownerName },
+        val dramas = response.card_list.orEmpty()
+            .mapNotNull { it.series }
+            .mapNotNull(::mapShortDrama)
+            .distinctBy(ShortDrama::id)
+        ShortDramaPage(
+            dramas = dramas,
+            offset = response.offset.takeIf { it > offset } ?: (offset + dramas.size),
+            hasMore = response.has_more.asHasMore(),
         )
     }
 
@@ -970,29 +941,6 @@ class DouyinApi(
         add("verifyFp", identityStore.verifyFp)
         add("fp", identityStore.verifyFp)
         add("msToken", sessionCookieValue("msToken") ?: identityStore.msToken)
-    }
-
-    private fun commonLiveParams(): SignedParams = SignedParams().apply {
-        add("aid", 6383)
-        add("app_name", "douyin_web")
-        add("live_id", "1")
-        add("device_platform", "web")
-        add("language", "zh-CN")
-        add("enter_from", "link_share")
-        add("cookie_enabled", "true")
-        add("screen_width", 1920)
-        add("screen_height", 1080)
-        add("browser_language", "zh-CN")
-        add("browser_platform", "Win32")
-        add("browser_name", "Chrome")
-        add("browser_version", "131.0.0.0")
-        add("os_name", "Windows")
-        add("os_version", "10")
-        add("channel", "channel_pc_web")
-        add("webid", identityStore.webId)
-        add("uifid", identityStore.uifid)
-        add("verifyFp", identityStore.verifyFp)
-        add("fp", identityStore.verifyFp)
     }
 
     private fun requestBuilder(
@@ -1332,33 +1280,28 @@ class DouyinApi(
         )
     }
 
-    private fun mapLiveRoom(dto: LiveRoomDto): LiveRoom? {
-        val webRid = dto.owner?.web_rid.orEmpty()
-        if (dto.id_str.isBlank() || webRid.isBlank()) return null
-        val viewer = when {
-            dto.room_view_stats?.is_hidden == false &&
-                dto.room_view_stats.display_short.isNotBlank() ->
-                dto.room_view_stats.display_short
-            dto.stats?.user_count_str?.isNotBlank() == true -> dto.stats.user_count_str
-            else -> dto.stats?.total_user_str.orEmpty()
-        }
-        return LiveRoom(
-            id = dto.id_str,
-            webRid = webRid,
-            title = dto.title.trim().ifBlank { "抖音直播" },
-            ownerName = dto.owner?.nickname.orEmpty().trim(),
-            ownerAvatarUrl = dto.owner?.avatar?.firstOrNull()?.let(::forceHttps),
-            coverUrl = dto.cover?.url_list?.firstOrNull()?.let(::forceHttps),
-            viewerText = viewer,
+    private fun mapShortDrama(dto: SeriesInfoDto): ShortDrama? {
+        val id = dto.series_id.trim()
+        val authorSecUid = dto.author?.sec_uid?.trim().orEmpty()
+        if (id.isBlank() || authorSecUid.isBlank()) return null
+        val stats = dto.stats
+        return ShortDrama(
+            id = id,
+            name = listOf(dto.series_name, dto.real_name)
+                .firstOrNull { it.isNotBlank() }
+                ?.trim()
+                ?: "未命名短剧",
+            description = dto.desc.trim(),
+            coverUrl = dto.cover_url?.url_list?.firstOrNull()?.let(::forceHttps),
+            episodeCount = stats?.total_episode?.takeIf { it > 0 }
+                ?: stats?.updated_to_episode
+                ?: 0,
+            statusText = dto.status?.status_desc.orEmpty().trim(),
+            playCount = stats?.play_vv ?: 0L,
+            authorName = dto.author?.nickname.orEmpty().trim(),
+            authorSecUid = authorSecUid,
+            authorAvatarUrl = dto.author?.avatar_thumb?.url_list?.firstOrNull()?.let(::forceHttps),
         )
-    }
-
-    private fun resolveStreamUrl(stream: LiveStreamDto?): String? {
-        if (stream == null) return null
-        val hls = stream.hls_pull_url_map.values.firstOrNull { it.isNotBlank() }
-            ?: stream.hls_pull_url.takeIf { it.isNotBlank() }
-            ?: stream.flv_pull_url.values.firstOrNull { it.isNotBlank() }
-        return hls?.let(::forceHttps)?.takeIf { it.startsWith("https://") }
     }
 
     private fun forceHttps(url: String): String = when {
@@ -1377,7 +1320,6 @@ class DouyinApi(
         private const val WRITE_HOST = "https://www-hj.douyin.com"
         private const val DOUYIN_WEB_COOKIE_URL = "https://www.douyin.com"
         private const val IES_HOST = "https://www.iesdouyin.com"
-        private const val LIVE_HOST = "https://live.douyin.com"
         private val WEB_SEARCH_PARAMS = mapOf(
             "device_platform" to "webapp",
             "aid" to "6383",
