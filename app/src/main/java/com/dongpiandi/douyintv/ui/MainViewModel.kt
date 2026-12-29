@@ -1653,11 +1653,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 dramaPage = nextPage
                 val fresh = batch.filter { seenDramaVideoIds.add(it.id) }
+                val eligible = fresh.filter {
+                    SeriesPlaylistResolver.hasAtLeastEpisodes(
+                        it,
+                        MIN_DRAMA_FEED_EPISODES,
+                    )
+                }
                 Log.d(
                     TAG,
-                    "drama module page=$nextPage fetched=${batch.size} fresh=${fresh.size}",
+                    "drama module page=$nextPage fetched=${batch.size} " +
+                        "fresh=${fresh.size} eligible=${eligible.size}",
                 )
-                if (fresh.isEmpty()) {
+                if (eligible.isEmpty()) {
                     emptyPages++
                     if (emptyPages >= DRAMA_MAX_EMPTY_PAGES) {
                         pendingDramaAdvance = false
@@ -1667,7 +1674,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 dramaPlayback = if (playback.videos.isEmpty()) {
                                     playback.copy(
                                         loading = false,
-                                        error = "暂无可播放的横屏 AI 短剧",
+                                        error = "暂无可播放的 10 集以上横屏 AI 短剧",
                                     )
                                 } else {
                                     playback.copy(loading = false)
@@ -1683,7 +1690,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { state ->
                     val playback = state.dramaPlayback
                     val existingIds = playback.videos.mapTo(HashSet()) { it.id }
-                    val appended = fresh.filter { it.id !in existingIds }
+                    val appended = eligible.filter { it.id !in existingIds }
                     val videos = playback.videos + appended
                     val result = playback.copy(videos = videos, loading = false, error = null)
                     val shouldAdvance = pendingDramaAdvance && playback.index < videos.lastIndex

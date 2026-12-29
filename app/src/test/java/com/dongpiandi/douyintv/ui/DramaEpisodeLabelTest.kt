@@ -2,7 +2,9 @@ package com.dongpiandi.douyintv.ui
 
 import com.dongpiandi.douyintv.model.ShortVideo
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DramaEpisodeLabelTest {
@@ -124,6 +126,56 @@ class DramaEpisodeLabelTest {
         assertNull(formatDramaEpisodeBadge(video("奶爸计划 1.0 #即梦ai创作者成长计划")))
         assertNull(formatDramaEpisodeBadge(video("原创先导片", episodeTitlePrefix = "第0集")))
         assertNull(formatDramaEpisodeBadge(video("原创先导片")))
+    }
+
+    @Test
+    fun acceptsDramaFeedItemsWithAtLeastTenEpisodes() {
+        assertTrue(
+            SeriesPlaylistResolver.hasAtLeastEpisodes(
+                video("十集短剧", totalEpisodes = 10),
+                MIN_DRAMA_FEED_EPISODES,
+            ),
+        )
+        assertTrue(
+            SeriesPlaylistResolver.hasAtLeastEpisodes(
+                video("孟德爱情故事 共60集"),
+                MIN_DRAMA_FEED_EPISODES,
+            ),
+        )
+        assertTrue(
+            SeriesPlaylistResolver.hasAtLeastEpisodes(
+                video("孟德爱情故事 60集全"),
+                MIN_DRAMA_FEED_EPISODES,
+            ),
+        )
+        assertTrue(
+            SeriesPlaylistResolver.hasAtLeastEpisodes(
+                video("孟德爱情故事 EP8-EP12"),
+                MIN_DRAMA_FEED_EPISODES,
+            ),
+        )
+    }
+
+    @Test
+    fun rejectsDramaFeedItemsWithFewerThanTenOrUnknownEpisodes() {
+        assertFalse(
+            SeriesPlaylistResolver.hasAtLeastEpisodes(
+                video("九集短剧", totalEpisodes = 9),
+                MIN_DRAMA_FEED_EPISODES,
+            ),
+        )
+        assertFalse(
+            SeriesPlaylistResolver.hasAtLeastEpisodes(
+                video("《姐在冷宫做女王》1-6集纯享版 #ai创作浪潮计划"),
+                MIN_DRAMA_FEED_EPISODES,
+            ),
+        )
+        assertFalse(
+            SeriesPlaylistResolver.hasAtLeastEpisodes(
+                video("原创先导片"),
+                MIN_DRAMA_FEED_EPISODES,
+            ),
+        )
     }
 
     private fun video(

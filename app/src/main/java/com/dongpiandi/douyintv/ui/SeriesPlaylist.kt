@@ -14,6 +14,8 @@ internal data class SeriesPlaylist(
     val videos: List<ShortVideo>,
 )
 
+internal const val MIN_DRAMA_FEED_EPISODES = 10
+
 internal fun withDramaEpisodeLabel(video: ShortVideo, episode: Int): ShortVideo {
     if (SeriesPlaylistResolver.parseTitle(video.description).episode != null) return video
     val label = "第${episode}集"
@@ -161,6 +163,16 @@ internal object SeriesPlaylistResolver {
             totalEpisodes != null -> "共${totalEpisodes}集"
             else -> null
         }
+    }
+
+    fun hasAtLeastEpisodes(video: ShortVideo, minimum: Int): Boolean {
+        val totalEpisodes = video.totalEpisodes.takeIf { it > 0 }
+            ?: parseEpisodeRange(video.episodeTitlePrefix)?.lastEpisode
+            ?: parseEpisodeRange(video.description)?.lastEpisode
+            ?: parseTotalEpisodes(video.description)
+            ?: parseTotalEpisodes(video.collectionName)
+            ?: parseTotalEpisodes(video.episodeTitlePrefix)
+        return totalEpisodes != null && totalEpisodes >= minimum
     }
 
     private fun parseSeason(text: String): Int? {
