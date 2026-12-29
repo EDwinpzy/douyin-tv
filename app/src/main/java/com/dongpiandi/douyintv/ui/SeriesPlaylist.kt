@@ -51,6 +51,10 @@ internal object SeriesPlaylistResolver {
         Regex("(?<![a-z0-9])(?:ep\\.?\\s*)?([0-9]{1,3})\\s*[-~—到至]\\s*(?:ep\\.?\\s*)?([0-9]{1,3})\\s*(?:集|合集|纯享|超长版|完整版|全)"),
         Regex("(?<![a-z])ep\\.?\\s*([0-9]{1,3})\\s*[-~—到至]\\s*(?:ep\\.?\\s*)?([0-9]{1,3})(?![0-9])"),
     )
+    private val totalEpisodePatterns = listOf(
+        Regex("(?:共|全)\\s*([0-9]{1,4})\\s*集"),
+        Regex("([0-9]{1,4})\\s*集\\s*(?:全|完)"),
+    )
     private val seasonWithTrailingEpisodePattern = Regex("第\\s*[0-9零〇一二两三四五六七八九十百]+\\s*季\\s*[-—_·\\s]*([0-9]{1,3})(?![0-9])")
     private val nonKeyChars = Regex("[^\\p{L}\\p{N}]")
     private val trailingSeparators = Regex("[\\s\\-—_|｜:：,，;；/\\\\]+$")
@@ -75,6 +79,11 @@ internal object SeriesPlaylistResolver {
         val priority: Int,
         val age: Int,
         val title: SeriesTitle,
+    )
+
+    private data class EpisodeRange(
+        val label: String,
+        val lastEpisode: Int,
     )
 
     fun parseTitle(title: String): SeriesTitle {
@@ -107,20 +116,34 @@ internal object SeriesPlaylistResolver {
     }
 
     fun formatDramaEpisodeBadge(video: ShortVideo): String? {
-        val episodePrefix = normalizeEpisodePrefix(video.episodeTitlePrefix)
+        val prefixRange = parseEpisodeRange(video.episodeTitlePrefix)
+        val descriptionRange = parseEpisodeRange(video.description)
+        val episodePrefix = normalizeEpisodePrefix(video.episodeTitlePrefix, prefixRange)
         val season = parseSeason(video.description)
             ?: parseSeason(video.collectionName)
             ?: parseSeason(video.episodeTitlePrefix)
         val episodeText = episodePrefix
-            ?: parseEpisodeRange(video.description)
+            ?: descriptionRange?.label
             ?: video.episodeNumber.takeIf { it > 0 }?.let { "第${it}集" }
             ?: parseSeasonTrailingEpisode(video.description)?.let { "第${it}集" }
             ?: parseTitle(video.description).episode?.let { "第${it}集" }
-            ?: video.totalEpisodes.takeIf { it > 0 }?.let { "共${it}集" }
-        return when {
+        val headline = when {
             season != null && episodeText != null -> "第${season}季 · $episodeText"
             episodeText != null -> episodeText
             season != null -> "第${season}季"
+            else -> null
+        }
+        val rangeTotal = prefixRange?.takeIf { it.label == episodeText }?.lastEpisode
+            ?: descriptionRange?.takeIf { it.label == episodeText }?.lastEpisode
+        val totalEpisodes = video.totalEpisodes.takeIf { it > 0 }
+            ?: rangeTotal
+            ?: parseTotalEpisodes(video.description)
+            ?: parseTotalEpisodes(video.collectionName)
+            ?: parseTotalEpisodes(video.episodeTitlePrefix)
+        return when {
+            headline != null && totalEpisodes != null -> "$headline/共${totalEpisodes}集"
+            headline != null -> headline
+            totalEpisodes != null -> "共${totalEpisodes}集"
             else -> null
         }
     }
@@ -136,23 +159,33 @@ internal object SeriesPlaylistResolver {
         return null
     }
 
-    private fun parseEpisodeRange(text: String): String? {
+    private fun parseEpisodeRange(text: String): EpisodeRange? {
         if (text.isBlank()) return null
         val prepared = Normalizer.normalize(text, Normalizer.Form.NFKC).lowercase().substringBefore('#')
         for (pattern in episodeRangePatterns) {
             val match = pattern.find(prepared) ?: continue
             val start = match.groupValues.getOrNull(1)?.toIntOrNull() ?: continue
             val end = match.groupValues.getOrNull(2)?.toIntOrNull() ?: continue
-            if (start > 0 && end > start) return "第${start}-${end}集"
+            if (start > 0 && end > start) return EpisodeRange("第${start}-${end}集", end)
         }
         return null
     }
 
-    private fun normalizeEpisodePrefix(text: String): String? {
+    private fun normalizeEpisodePrefix(text: String, range: EpisodeRange? = parseEpisodeRange(text)): String? {
         val prepared = Normalizer.normalize(text, Normalizer.Form.NFKC).trim()
         if (prepared.isEmpty()) return null
-        parseEpisodeRange(prepared)?.let { return it }
+        range?.let { return it.label }
         return parseTitle(prepared).episode?.let { "第${it}集" }
+    }
+
+    private fun parseTotalEpisodes(text: String): Int? {
+        if (text.isBlank()) return null
+        val prepared = Normalizer.normalize(text, Normalizer.Form.NFKC).lowercase().substringBefore('#')
+        for (pattern in totalEpisodePatterns) {
+            val count = pattern.find(prepared)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            if (count != null && count > 0) return count
+        }
+        return null
     }
 
     private fun parseSeasonTrailingEpisode(text: String): Int? {

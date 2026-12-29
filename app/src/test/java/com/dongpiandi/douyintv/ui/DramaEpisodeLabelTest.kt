@@ -34,15 +34,15 @@ class DramaEpisodeLabelTest {
             formatDramaEpisodeBadge(video("我只是想安静的修学分", episodeNumber = 7)),
         )
         assertEquals(
-            "第1-5集",
+            "第1-5集/共5集",
             formatDramaEpisodeBadge(video("自制美剧《SecretCrush》1-5合集纯享版 #ai短剧")),
         )
         assertEquals(
-            "第1-4集",
+            "第1-4集/共4集",
             formatDramaEpisodeBadge(video("《一碗泡面卖到古代》EP1-EP4合集")),
         )
         assertEquals(
-            "第1-5集",
+            "第1-5集/共5集",
             formatDramaEpisodeBadge(video("渡灵1-5超长版 #即梦AI创作者成长计划")),
         )
         assertEquals(
@@ -80,6 +80,46 @@ class DramaEpisodeLabelTest {
         assertEquals(
             "共60集",
             formatDramaEpisodeBadge(video("原创先导片", totalEpisodes = 60)),
+        )
+        assertEquals(
+            "第7集/共60集",
+            formatDramaEpisodeBadge(
+                video("我只是想安静的修学分", episodeNumber = 7, totalEpisodes = 60),
+            ),
+        )
+        assertEquals(
+            "第1-6集/共9集",
+            formatDramaEpisodeBadge(
+                video("《姐在冷宫做女王》1-6集纯享版 #ai创作浪潮计划", totalEpisodes = 9),
+            ),
+        )
+        assertEquals(
+            "第2季 · 第18集/共60集",
+            formatDramaEpisodeBadge(
+                video(
+                    "《孟德爱情故事》第二季",
+                    episodeTitlePrefix = "第18集",
+                    totalEpisodes = 60,
+                ),
+            ),
+        )
+        assertEquals(
+            "第1季/共60集",
+            formatDramaEpisodeBadge(video("《孟德爱情故事》第一季", totalEpisodes = 60)),
+        )
+        assertEquals(
+            "第18集/共60集",
+            formatDramaEpisodeBadge(video("孟德爱情故事 第18集 共60集")),
+        )
+        assertEquals(
+            "共60集",
+            formatDramaEpisodeBadge(video("孟德爱情故事 60集全")),
+        )
+        assertEquals(
+            "第26集",
+            formatDramaEpisodeBadge(
+                video("《恰巧告诉你》8-24合集", episodeTitlePrefix = "第26集"),
+            ),
         )
         assertNull(formatDramaEpisodeBadge(video("奶爸计划 1.0 #即梦ai创作者成长计划")))
         assertNull(formatDramaEpisodeBadge(video("原创先导片", episodeTitlePrefix = "第0集")))
