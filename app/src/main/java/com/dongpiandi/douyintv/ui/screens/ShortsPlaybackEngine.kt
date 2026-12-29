@@ -145,7 +145,7 @@ internal class ShortsPlaybackEngine(
         if (mediaItem.mediaId == activeMediaId && player.playbackState != Player.STATE_IDLE) {
             return false
         }
-        val preloaded = managedItems[mediaItem.mediaId]
+        val preloaded = managedItems.remove(mediaItem.mediaId)
             ?.takeIf { it.mediaItem == mediaItem }
             ?.let { preloadManager.getMediaSource(it.mediaItem) }
         switchStartedAtMs = SystemClock.elapsedRealtime()
@@ -160,6 +160,13 @@ internal class ShortsPlaybackEngine(
             player.prepare()
         }
         return true
+    }
+
+    fun isPreloaded(video: ShortVideo, urlIndex: Int): Boolean {
+        val url = video.playUrls.getOrNull(urlIndex)?.takeIf(String::isNotBlank) ?: return false
+        val mediaItem = mediaItem(video, url, urlIndex)
+        val managed = managedItems[mediaItem.mediaId] ?: return false
+        return managed.mediaItem == mediaItem
     }
 
     fun stop() {
@@ -227,7 +234,7 @@ internal class ShortsPlaybackEngine(
     private companion object {
         const val DOUYIN_REFERER = "https://www.douyin.com/"
         const val PERF_TAG = "ShortsPerf"
-        const val BUFFER_FOR_PLAYBACK_MS = 1_000
-        const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 2_500
+        const val BUFFER_FOR_PLAYBACK_MS = 500
+        const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 1_500
     }
 }

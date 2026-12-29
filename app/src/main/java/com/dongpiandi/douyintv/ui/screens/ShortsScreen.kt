@@ -296,7 +296,7 @@ fun ShortsScreen(
             lastPrepareRequestAt[0] != 0L &&
                 now - lastPrepareRequestAt[0] < RAPID_SWITCH_WINDOW_MS
         lastPrepareRequestAt[0] = now
-        if (rapidSwitch) {
+        if (rapidSwitch && !playbackEngine.isPreloaded(video, urlIndex)) {
             delay(RAPID_SWITCH_SETTLE_MS)
         }
         if (playbackEngine.play(video, urlIndex)) {
@@ -716,6 +716,7 @@ fun ShortsScreen(
                         focusBottomActionsRequested = true
                         onOpenAuthor(current)
                     },
+                    onDismissOverlay = onHideOverlay,
                     modifier = Modifier.width(infoWidth),
                 )
             }
@@ -841,6 +842,7 @@ private fun ShortVideoInfo(
     onUserInteraction: () -> Unit,
     onFocusChanged: (Boolean) -> Unit,
     onAuthorClick: () -> Unit,
+    onDismissOverlay: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var actionsFocused by remember { mutableStateOf(false) }
@@ -947,6 +949,16 @@ private fun ShortVideoInfo(
                             ) {
                                 onUserInteraction()
                                 topFocusRequester.requestFocus()
+                            }
+                            true
+                        }
+
+                        Key.DirectionDown -> {
+                            if (
+                                event.type == KeyEventType.KeyDown &&
+                                event.nativeKeyEvent.repeatCount == 0
+                            ) {
+                                onDismissOverlay()
                             }
                             true
                         }

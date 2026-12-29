@@ -32,6 +32,20 @@ data class AwemeDto(
     val history_info: HistoryInfoDto? = null,
     val history_progress_rate: JsonElement? = null,
     val mix_info: MixInfoDto? = null,
+    val series_info: SeriesInfoDto? = null,
+    val series_basic_info: SeriesBasicInfoDto? = null,
+    val is_aigc_media: Boolean = false,
+    val text_extra: List<TextExtraDto>? = null,
+)
+
+@Serializable
+data class SeriesBasicInfoDto(
+    val series_id: String? = null,
+)
+
+@Serializable
+data class TextExtraDto(
+    val hashtag_name: String? = null,
 )
 
 @Serializable

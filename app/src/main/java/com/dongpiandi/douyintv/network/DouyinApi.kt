@@ -93,6 +93,44 @@ class DouyinApi(
         response.aweme_list.mapNotNull(::mapVideo)
     }
 
+    suspend fun loadLandscapeAiDramas(
+        page: Int,
+        presentedIds: List<String> = emptyList(),
+    ): List<ShortVideo> = withContext(Dispatchers.IO) {
+        ensureTtwid()
+        val params = commonWebParams()
+            .add("module_id", JINGXUAN_THEATER_MODULE_ID)
+            .add("count", 20)
+            .add("filterGids", "")
+            .add("presented_ids", presentedIds.takeLast(60).joinToString(","))
+            .add("refresh_index", page.coerceAtLeast(1))
+            .add("refer_id", "")
+            .add("refer_type", 10)
+            .add("pull_type", 2)
+            .add(
+                "awemePcRecRawData",
+                """{"is_xigua_user":0,"danmaku_switch_status":0,"is_client":false}""",
+            )
+            .add("Seo-Flag", 0)
+            .add("tag_id", JINGXUAN_THEATER_TAG_ID)
+            .add("active_id", "")
+            .add("is_active_tab", "false")
+            .add("use_lite_type", 0)
+            .add("xigua_user", 0)
+        val request = requestBuilder(
+            url = "$WEB_HOST/aweme/v2/web/module/feed/?${params.sign(signer)}",
+            referer = "$WEB_HOST/jingxuan/theater",
+        ).post("".toRequestBody("application/x-www-form-urlencoded".toMediaType())).build()
+        val response = json.decodeFromString<ChannelFeedResponse>(executeText(request))
+        if (response.status_code != 0) {
+            throw ApiException(response.status_msg ?: "横屏 AI 短剧接口返回 ${response.status_code}")
+        }
+        response.aweme_list
+            .filter { it.isAiDramaCandidate(json) }
+            .mapNotNull(::mapVideo)
+            .filter(ShortVideo::isLandscape)
+    }
+
     suspend fun loadComments(
         awemeId: String,
         cursor: Long = 0,
@@ -1179,11 +1217,14 @@ class DouyinApi(
             authorUid = dto.author?.uid.orEmpty().trim(),
             authorFollowStatus = dto.author?.follow_status ?: 0,
             remoteProgressMs = remotePlaybackProgressMs(dto),
-            collectionId = dto.mix_info?.mix_id?.trim().orEmpty(),
+            collectionId = dto.mix_info?.mix_id?.trim().orEmpty()
+                .ifBlank { dto.series_basic_info?.series_id?.trim().orEmpty() }
+                .ifBlank { dto.series_info?.series_id?.trim().orEmpty() },
             collectionName = listOf(
                 dto.mix_info?.mix_name,
                 dto.mix_info?.name,
                 dto.mix_info?.title,
+                dto.series_info?.series_name,
             ).firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty(),
         )
     }
@@ -1323,6 +1364,8 @@ class DouyinApi(
         private const val WRITE_HOST = "https://www-hj.douyin.com"
         private const val DOUYIN_WEB_COOKIE_URL = "https://www.douyin.com"
         private const val IES_HOST = "https://www.iesdouyin.com"
+        private const val JINGXUAN_THEATER_MODULE_ID = "3003101"
+        private const val JINGXUAN_THEATER_TAG_ID = "300214"
         private val WEB_SEARCH_PARAMS = mapOf(
             "device_platform" to "webapp",
             "aid" to "6383",
@@ -1352,6 +1395,49 @@ internal fun SeriesInfoDto.isAiDrama(json: Json): Boolean {
         ?: (extendedIcp?.get("1128") as? JsonObject)?.get("is_ai")
         ?: extendedIcp?.get("is_ai")
     return flag.asHasMore()
+}
+
+private val AI_DRAMA_KEYWORDS = listOf(
+    "ai短剧",
+    "ai漫剧",
+    "ai剧",
+    "ai短片",
+    "ai剧情",
+    "ai动画",
+    "ai创作",
+    "即梦",
+    "aigc",
+    "seedance",
+    "oiioii",
+    "libtv",
+    "可灵",
+    "vidu",
+)
+
+private val NON_DRAMA_KEYWORDS = listOf(
+    "翻唱",
+    "歌单",
+    "演唱会",
+    "串烧",
+)
+
+internal fun AwemeDto.isAiDramaCandidate(json: Json): Boolean {
+    val combined = buildString {
+        append(desc)
+        append(' ')
+        append(mix_info?.mix_name.orEmpty())
+        append(' ')
+        append(series_info?.series_name.orEmpty())
+        text_extra.orEmpty().forEach { extra ->
+            extra.hashtag_name?.let { tag ->
+                append(' ')
+                append(tag)
+            }
+        }
+    }.lowercase()
+    if (NON_DRAMA_KEYWORDS.any(combined::contains)) return false
+    if (series_info?.isAiDrama(json) == true || is_aigc_media) return true
+    return AI_DRAMA_KEYWORDS.any(combined::contains)
 }
 
 internal fun accountUidParam(uid: String): String =

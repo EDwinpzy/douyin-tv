@@ -25,6 +25,9 @@ data class ShortVideo(
         } else {
             null
         }
+
+    val isLandscape: Boolean
+        get() = videoWidth > 0 && videoHeight > 0 && videoWidth > videoHeight
 }
 
 data class ShortComment(
