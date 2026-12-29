@@ -1,7 +1,9 @@
 package com.dongpiandi.douyintv.model
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShortVideoAspectRatioTest {
@@ -18,6 +20,15 @@ class ShortVideoAspectRatioTest {
     fun leavesRatioUnknownWhenDimensionsAreMissing() {
         assertNull(video(width = 0, height = 1080).aspectRatio)
         assertNull(video(width = 1920, height = 0).aspectRatio)
+    }
+
+    @Test
+    fun identifiesLandscapeVideosStrictly() {
+        assertTrue(video(width = 1920, height = 1080).isLandscape)
+        assertFalse(video(width = 1080, height = 1920).isLandscape)
+        assertFalse(video(width = 1080, height = 1080).isLandscape)
+        assertFalse(video(width = 0, height = 1080).isLandscape)
+        assertFalse(video(width = 1920, height = 0).isLandscape)
     }
 
     private fun video(width: Int, height: Int) = ShortVideo(
