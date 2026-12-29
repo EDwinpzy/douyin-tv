@@ -121,6 +121,7 @@ private const val DEFAULT_BOTTOM_ACTION_INDEX = SERIES_ACTION_INDEX
 @Composable
 fun ShortsScreen(
     state: ShortsUiState,
+    selectedTab: MainTab,
     engagement: EngagementUiState,
     danmakuEnabled: Boolean,
     overlayVisible: Boolean,
@@ -661,7 +662,7 @@ fun ShortsScreen(
         if (overlayVisible && !commentsVisible && !sidePanelVisible && !searchVisible) {
             Column(Modifier.fillMaxSize()) {
                 TopChrome(
-                    selectedTab = MainTab.SHORTS,
+                    selectedTab = selectedTab,
                     isLoggedIn = isLoggedIn,
                     onSelectTab = onSelectTab,
                     onAccountClick = onAccountClick,

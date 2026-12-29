@@ -19,7 +19,6 @@ MainActivity
       │   └─ CommentsPanel     右侧评论抽屉
       ├─ MyHomeSidebar         右侧账号主页：观看历史 / 稍后再看 / 收藏 / 本人作品
       ├─ AuthorProfileSidebar  右侧博主主页：视频 / 合集
-      ├─ DramaGridScreen       Compose 短剧海报网格
       ├─ SeriesPlaylistSidebar 右侧剧集列表（短剧与合集共用）
       ├─ SearchOverlay         Compose 搜索框、结果网格与分页
       ├─ LoginScreen           WebView，仅处理扫码授权
@@ -42,7 +41,6 @@ MainActivity
 | `performance/DevicePerformanceProfile.kt` | 内存/ABI 分档、弹幕刷新、进度写入与预载参数 |
 | `ui/components/DanmakuOverlay.kt` | 跟随播放器时间轴的五轨弹幕 |
 | `ui/components/CommentsPanel.kt` | 评论列表、焦点滚动与返回 |
-| `ui/screens/DramaScreens.kt` | 响应式短剧海报网格、分页加载与焦点恢复 |
 | `ui/screens/LoginScreen.kt` | 官方登录页、二维码探测、弹层校正 |
 | `network/DouyinApi.kt` | 推荐、短剧、合集、评论、弹幕、账号写操作与媒体地址请求 |
 | `network/AbogusSigner.kt` | 请求参数签名 |
@@ -65,11 +63,8 @@ MainActivity
 8. 从侧边栏播放视频且存在返回快照时，恢复对应的“我的主页”或博主主页侧边栏，
    切回原标签页，并自动滚回、聚焦刚播放的视频或合集卡片。
 9. 返回快照已消费后，从侧边栏来源播放的视频页按 Back 恢复进入侧边栏前的推荐流。
-10. 从短剧剧集播放返回时恢复短剧页、剧集列表和博主主页，而不是推荐流。
+10. 从短剧页手动选择合集剧集后，按 Back 恢复短剧视频流。
 11. 在根页面退出应用。
-
-短剧网格和剧集列表只按业务 ID（短剧 `series_id`、视频 `aweme_id`）记录并恢复焦点，
-不保存旧的可组合对象或索引。
 
 ## 短视频链路
 
@@ -115,17 +110,9 @@ MainActivity
 
 ## 短剧链路
 
-1. 短剧页通过 `/aweme/v1/web/series/card/feed/` 按 `offset`/`count` 分页加载卡片，
-   映射为 `ShortDrama`（`series_id`、名称、封面、集数、状态、播放量、博主 `sec_uid`）。
-2. 屏幕宽度小于 `800.dp` 使用五列，否则使用六列；焦点接近列表末尾时预取下一页。
-3. 在卡片上按 OK 先打开博主主页（复用 `AuthorProfileSidebar` 的 `sec_uid` 数据流），
-   再用短剧 `series_id` 作为 `mix_id` 调用 `/aweme/v1/web/mix/aweme/` 分页拉全剧集。
-   短剧卡片来自官方短剧频道，可能不在博主公开的“合集”列表里，因此直接展开对应剧集列表，
-   而不是等待用户在合集页签里查找。
-4. 剧集列表复用 `SeriesPlaylistSidebar`；描述缺少集数时按返回顺序补“第 N 集”前缀。
-   选择剧集后以 `ShortsSource.SERIES` 顺序连播，并记录当前播放的 `aweme_id`。
-5. 返回链路：播放页 → 剧集列表（定位当前集）→ 博主主页 → 短剧网格（恢复原卡片焦点）。
-   剧集列表打开期间隐藏底层博主主页，避免两层面板同时抢焦点。
+1. 短剧页分页读取频道，筛选平台 `series_icp.is_ai` 明确标记的短剧。分页位置按原始响应推进。
+2. 用短剧 `series_id` 查询对应合集，取首个可播放剧集。进页自动播放，上下键切换短剧。
+3. 短剧流与推荐流共用 `ShortsScreen`，各自保存播放队列与位置。手动打开“合集”时按当前短剧的合集 ID 加载剧集。
 
 ## 我的主页与博主主页链路
 
@@ -237,7 +224,6 @@ MainActivity
   使用紧凑字号；低端设备不绘制阴影和多层反射，避免侧边栏展开时额外抖动。侧边栏
   打开后焦点限制在面板内部，底层菜单和视频操作区不再参与方向导航；博主主页通过
   返回键关闭后回到“主页”按钮，评论面板关闭后回到“评论”按钮。
-- 短剧网格按 `800.dp` 阈值切换五/六列，卡片为 3:4 竖版海报。
 - 所有主要操作均有可见焦点环；顶部导航、信息面板、侧边栏列表和错误面板可按
   D-pad 到达。
 

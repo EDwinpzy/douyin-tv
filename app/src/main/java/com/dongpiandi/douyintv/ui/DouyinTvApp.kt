@@ -45,7 +45,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.dongpiandi.douyintv.ui.screens.DramaGridScreen
 import com.dongpiandi.douyintv.ui.screens.LoginScreen
 import com.dongpiandi.douyintv.ui.screens.ShortsScreen
 import com.dongpiandi.douyintv.ui.components.AuthorProfileSidebar
@@ -67,7 +66,7 @@ fun DouyinTvApp(viewModel: MainViewModel) {
     val context = LocalContext.current
     val activity = context.findActivity()
     val sidebarReturn = state.sidebarPlaybackReturn
-    val dramaSeriesVisible = state.series.visible && state.series.dramaId.isNotBlank()
+    val playback = state.activePlayback
     var lastExitBackAtMs by remember { mutableLongStateOf(0L) }
     val performanceProfile = remember(context) {
         DevicePerformanceProfile.detect(context)
@@ -81,12 +80,11 @@ fun DouyinTvApp(viewModel: MainViewModel) {
                 state.search.visible -> viewModel.closeSearch()
                 state.loginVisible -> viewModel.closeLogin()
                 state.accountMenuVisible -> viewModel.closeAccountMenu()
-                dramaSeriesVisible -> viewModel.closeSeriesPlaylist()
                 state.authorVideos.visible -> viewModel.closeAuthorVideos()
                 state.series.visible -> viewModel.closeSeriesPlaylist()
-                state.tab == MainTab.SHORTS && state.engagement.visible ->
+                state.engagement.visible ->
                     viewModel.closeComments()
-                state.tab == MainTab.SHORTS && state.overlayVisible -> viewModel.hideOverlay()
+                state.overlayVisible -> viewModel.hideOverlay()
                 state.tab == MainTab.SHORTS &&
                     state.shorts.source.isSidebarPlayback &&
                     sidebarReturn != null -> viewModel.restoreSidebarFromPlayback()
@@ -94,8 +92,8 @@ fun DouyinTvApp(viewModel: MainViewModel) {
                     viewModel.returnToRecommendation()
                 state.tab == MainTab.SHORTS &&
                     state.shorts.source == ShortsSource.SERIES &&
-                    state.series.dramaId.isNotBlank() ->
-                    viewModel.returnToDramaSeries()
+                    state.series.fromDramaFeed ->
+                    viewModel.returnToDramaFeed()
                 state.tab == MainTab.SHORTS &&
                     state.shorts.source == ShortsSource.SERIES ->
                     viewModel.returnToRecommendation()
@@ -131,9 +129,10 @@ fun DouyinTvApp(viewModel: MainViewModel) {
                 )
             }
 
-            state.tab == MainTab.SHORTS -> {
+            else -> {
                 ShortsScreen(
-                    state = state.shorts,
+                    state = playback,
+                    selectedTab = state.tab,
                     engagement = state.engagement,
                     danmakuEnabled = state.danmakuEnabled,
                     overlayVisible = state.overlayVisible,
@@ -174,9 +173,9 @@ fun DouyinTvApp(viewModel: MainViewModel) {
                     watchLaterError = state.watchLater.actionError,
                     onToggleWatchLater = viewModel::toggleWatchLater,
                     seriesLoading = state.series.loading &&
-                        state.series.videoId == state.shorts.current?.id,
+                        state.series.videoId == playback.current?.id,
                     seriesError = state.series.error
-                        ?.takeIf { state.series.videoId == state.shorts.current?.id },
+                        ?.takeIf { state.series.videoId == playback.current?.id },
                     onPlaySeries = { viewModel.openSeriesPlaylist() },
                     onOpenAuthor = viewModel::openAuthorVideos,
                     onPlaybackProgress = viewModel::recordPlaybackProgress,
@@ -184,24 +183,6 @@ fun DouyinTvApp(viewModel: MainViewModel) {
                 )
             }
 
-            else -> {
-                DramaGridScreen(
-                    state = state.dramas,
-                    isLoggedIn = state.isLoggedIn,
-                    onSelectTab = viewModel::selectTab,
-                    onAccountClick = { viewModel.showAccountMenu() },
-                    onSearchClick = viewModel::openSearch,
-                    onOpenDrama = viewModel::openShortDrama,
-                    onFocusDrama = viewModel::rememberDramaFocus,
-                    onFocusRestored = viewModel::consumeDramaFocusRestore,
-                    onRetry = { viewModel.loadShortDramas(reset = true) },
-                    onLoadMore = { viewModel.loadShortDramas(reset = false) },
-                    focusEnabled = !state.accountMenuVisible &&
-                        !state.search.visible &&
-                        !state.authorVideos.visible &&
-                        !state.series.visible,
-                )
-            }
         }
 
             if (state.accountMenuVisible) {
@@ -243,7 +224,7 @@ fun DouyinTvApp(viewModel: MainViewModel) {
             )
         }
 
-            if (state.authorVideos.visible && !dramaSeriesVisible) {
+            if (state.authorVideos.visible) {
             AuthorProfileSidebar(
                 profile = state.authorVideos.profile,
                 fallbackName = state.authorVideos.authorName,
@@ -303,21 +284,11 @@ fun DouyinTvApp(viewModel: MainViewModel) {
                     title = state.series.title.orEmpty(),
                     videos = state.series.videos,
                     progressByVideoId = state.series.progress,
-                    currentVideoId = if (state.series.dramaId.isNotBlank()) {
-                        state.series.focusVideoId
-                    } else {
-                        state.shorts.current?.id
-                    },
+                    currentVideoId = playback.current?.id,
                     loading = state.series.loading,
                     error = state.series.error,
                     onClose = viewModel::closeSeriesPlaylist,
-                    onRetry = {
-                        if (state.series.dramaId.isNotBlank()) {
-                            viewModel.retryDramaEpisodes()
-                        } else {
-                            viewModel.openSeriesPlaylist(force = true)
-                        }
-                    },
+                    onRetry = { viewModel.openSeriesPlaylist(force = true) },
                     onPlay = viewModel::playSeriesEpisode,
                 )
             }

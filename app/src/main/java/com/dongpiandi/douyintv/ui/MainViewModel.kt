@@ -81,17 +81,6 @@ data class ShortsUiState(
         get() = videos.getOrNull(index)
 }
 
-data class DramaListUiState(
-    val dramas: List<ShortDrama> = emptyList(),
-    val loading: Boolean = false,
-    val loadingMore: Boolean = false,
-    val loaded: Boolean = false,
-    val error: String? = null,
-    val offset: Int = 0,
-    val hasMore: Boolean = false,
-    val lastFocusedDramaId: String? = null,
-    val restoreFocusDramaId: String? = null,
-)
 
 data class EngagementUiState(
     val videoId: String = "",
@@ -159,8 +148,7 @@ data class SeriesUiState(
     val videos: List<ShortVideo> = emptyList(),
     val progress: Map<String, PlaybackProgress> = emptyMap(),
     val error: String? = null,
-    val dramaId: String = "",
-    val focusVideoId: String? = null,
+    val fromDramaFeed: Boolean = false,
 )
 
 data class AuthorVideosUiState(
@@ -257,10 +245,13 @@ data class AppUiState(
     val myProfile: MyProfileUiState = MyProfileUiState(),
     val authorVideos: AuthorVideosUiState = AuthorVideosUiState(),
     val search: SearchUiState = SearchUiState(),
-    val dramas: DramaListUiState = DramaListUiState(),
+    val dramaPlayback: ShortsUiState = ShortsUiState(),
     val recommendationReturn: ShortsUiState? = null,
     val sidebarPlaybackReturn: SidebarPlaybackReturn? = null,
 )
+
+internal val AppUiState.activePlayback: ShortsUiState
+    get() = if (tab == MainTab.DRAMA) dramaPlayback else shorts
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val container = (application as DouyinTvApplication).container
@@ -268,6 +259,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val progressStore = container.progressStore
     private val api = container.api
     private val shortsLoadMutex = Mutex()
+    private var dramaOffset = 0
+    private var dramaHasMore = true
+    private val pendingDramas = ArrayDeque<ShortDrama>()
+    private val seenDramaIds = mutableSetOf<String>()
     private var engagementJob: Job? = null
     private var searchJob: Job? = null
     private var pendingVoiceOpenQuery: String? = null
@@ -363,8 +358,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun applyShortVideoVoiceCommand(operation: DouyinVoiceOperation): Boolean {
         val current = _state.value
-        val video = current.shorts.current ?: return false
-        if (current.tab != MainTab.SHORTS) return false
+        val video = current.activePlayback.current ?: return false
         return when (operation) {
             DouyinVoiceOperation.PLAY -> {
                 setShortPaused(false)
@@ -912,14 +906,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     visible = false,
                 ),
                 sidebarPlaybackReturn = null,
-                dramas = if (it.tab == MainTab.DRAMA) {
-                    it.dramas.copy(
-                        restoreFocusDramaId = it.series.dramaId.ifBlank { null }
-                            ?: it.dramas.lastFocusedDramaId,
-                    )
-                } else {
-                    it.dramas
-                },
             )
         }
     }
@@ -1029,8 +1015,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openSeriesPlaylist(force: Boolean = false) {
-        val current = _state.value.shorts.current ?: return
-        val series = _state.value.series
+        val snapshot = _state.value
+        val current = snapshot.activePlayback.current ?: return
+        val series = snapshot.series
         if (series.loading) return
         if (!force && series.videoId == current.id && series.videos.isNotEmpty()) {
             _state.update { it.copy(series = it.series.copy(visible = true, error = null)) }
@@ -1042,11 +1029,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     videoId = current.id,
                     loading = true,
                     visible = true,
+                    fromDramaFeed = snapshot.tab == MainTab.DRAMA,
                 ),
             )
         }
         viewModelScope.launch {
-            runCatching { resolveCurrentSeries(current) }
+            runCatching {
+                if (snapshot.tab == MainTab.DRAMA) {
+                    val videos = api.loadCollectionVideos(mixId = current.collectionId).videos
+                    videos.takeIf { it.isNotEmpty() }?.let {
+                        SeriesPlaylist(
+                            title = current.collectionName,
+                            videos = it.mapIndexed { index, video -> withDramaEpisodeLabel(video, index + 1) },
+                        )
+                    }
+                } else {
+                    resolveCurrentSeries(current)
+                }
+            }
                 .onSuccess { playlist ->
                     if (playlist == null) {
                         _state.update { state ->
@@ -1209,7 +1209,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     resumePositionMs = resumePosition,
                     resumeToken = it.shorts.resumeToken + 1L,
                 ),
-                series = it.series.copy(visible = false, focusVideoId = video.id),
+                series = it.series.copy(visible = false),
             )
         }
     }
@@ -1476,71 +1476,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 tab = tab,
                 overlayVisible = true,
                 sidebarPlaybackReturn = null,
+                engagement = if (it.tab == tab) it.engagement else EngagementUiState(),
             )
         }
-        if (tab == MainTab.DRAMA && !_state.value.dramas.loaded) {
-            loadShortDramas(reset = true)
+        if (tab == MainTab.DRAMA && _state.value.dramaPlayback.videos.isEmpty()) {
+            loadDramaVideo()
+        }
+    }
+
+    private fun updateActivePlayback(transform: (ShortsUiState) -> ShortsUiState) {
+        _state.update {
+            if (it.tab == MainTab.DRAMA) it.copy(dramaPlayback = transform(it.dramaPlayback))
+            else it.copy(shorts = transform(it.shorts))
         }
     }
 
     fun previousShort() {
-        _state.update { current ->
-            val shorts = current.shorts
-            if (shorts.index <= 0) {
-                current
-            } else {
-                current.copy(
-                    shorts = shorts.copy(
-                        index = shorts.index - 1,
-                        paused = false,
-                        resumeVideoId = null,
-                        resumePositionMs = 0L,
-                    ),
-                )
-            }
+        updateActivePlayback { playback ->
+            if (playback.index <= 0) playback else playbackAt(playback, playback.index - 1)
         }
-        prefetchShortsIfNeeded()
+        if (_state.value.tab == MainTab.SHORTS) prefetchShortsIfNeeded()
     }
 
     fun nextShort() {
-        val current = _state.value.shorts
-        if (current.index + 1 < current.videos.size) {
-            _state.update {
-                it.copy(
-                    shorts = it.shorts.copy(
-                        index = it.shorts.index + 1,
-                        paused = false,
-                        resumeVideoId = null,
-                        resumePositionMs = 0L,
-                    ),
-                )
-            }
-            prefetchShortsIfNeeded()
-        } else {
-            if (current.source == ShortsSource.RECOMMEND) {
-                loadShorts(reset = false, advanceAfterLoad = true)
-            }
+        val current = _state.value
+        val playback = current.activePlayback
+        if (playback.index < playback.videos.lastIndex) {
+            updateActivePlayback { playbackAt(it, it.index + 1) }
+            if (current.tab == MainTab.SHORTS) prefetchShortsIfNeeded()
+        } else if (current.tab == MainTab.DRAMA) {
+            loadDramaVideo(advance = true)
+        } else if (playback.source == ShortsSource.RECOMMEND) {
+            loadShorts(reset = false, advanceAfterLoad = true)
         }
     }
 
+    private fun playbackAt(playback: ShortsUiState, index: Int): ShortsUiState =
+        playback.copy(
+            index = index,
+            paused = false,
+            error = null,
+            resumeVideoId = null,
+            resumePositionMs = 0L,
+        )
+
     fun replayCurrentShort() {
-        _state.update {
-            it.copy(
-                shorts = it.shorts.copy(paused = false, error = null),
-            )
-        }
+        updateActivePlayback { it.copy(paused = false, error = null) }
     }
 
     fun toggleShortPause() {
-        _state.update {
-            it.copy(shorts = it.shorts.copy(paused = !it.shorts.paused))
-        }
+        updateActivePlayback { it.copy(paused = !it.paused) }
     }
 
     fun setShortPaused(paused: Boolean) {
-        _state.update {
-            it.copy(shorts = it.shorts.copy(paused = paused))
-        }
+        updateActivePlayback { it.copy(paused = paused) }
     }
 
     fun onShortEnded() {
@@ -1548,221 +1537,85 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onShortPlaybackError(message: String) {
-        _state.update {
-            it.copy(shorts = it.shorts.copy(error = message, paused = true))
-        }
+        updateActivePlayback { it.copy(error = message, paused = true) }
     }
 
     fun refreshShorts() {
-        loadShorts(reset = true)
+        if (_state.value.tab == MainTab.DRAMA) {
+            loadDramaVideo(advance = true)
+        } else {
+            loadShorts(reset = true)
+        }
     }
 
-    fun loadShortDramas(reset: Boolean = false) {
-        val current = _state.value.dramas
-        if (current.loading || current.loadingMore) return
-        if (!reset && current.loaded && !current.hasMore) return
-        val offset = if (reset) 0 else current.offset
-        _state.update {
-            it.copy(
-                dramas = it.dramas.copy(
-                    loading = reset || it.dramas.dramas.isEmpty(),
-                    loadingMore = !reset && it.dramas.dramas.isNotEmpty(),
-                    error = null,
-                ),
-            )
+    fun returnToDramaFeed() {
+        _state.update { it.copy(series = SeriesUiState()) }
+        returnToRecommendation()
+        selectTab(MainTab.DRAMA)
+    }
+
+    private fun loadDramaVideo(advance: Boolean = false) {
+        val snapshot = _state.value.dramaPlayback
+        if (snapshot.loading) return
+        if (!dramaHasMore && pendingDramas.isEmpty() && snapshot.error != null) {
+            dramaOffset = 0
+            dramaHasMore = true
         }
+        _state.update { it.copy(dramaPlayback = snapshot.copy(loading = true, error = null)) }
         viewModelScope.launch {
-            runCatching { api.loadShortDramas(offset = offset) }
-                .onSuccess { page ->
-                    _state.update { state ->
-                        val merged = if (reset) {
-                            page.dramas
-                        } else {
-                            (state.dramas.dramas + page.dramas).distinctBy(ShortDrama::id)
-                        }
-                        state.copy(
-                            dramas = state.dramas.copy(
-                                dramas = merged,
-                                loading = false,
-                                loadingMore = false,
-                                loaded = true,
-                                offset = page.offset,
-                                hasMore = page.hasMore && page.dramas.isNotEmpty(),
-                                error = if (merged.isEmpty()) "暂时没有可用的短剧" else null,
-                            ),
-                        )
-                    }
-                }
-                .onFailure { error ->
-                    _state.update {
-                        it.copy(
-                            dramas = it.dramas.copy(
-                                loading = false,
-                                loadingMore = false,
-                                loaded = true,
-                                error = error.toDisplayMessage("短剧加载失败"),
-                            ),
-                        )
-                    }
-                }
-        }
-    }
-
-    fun rememberDramaFocus(dramaId: String) {
-        _state.update {
-            it.copy(
-                dramas = it.dramas.copy(
-                    lastFocusedDramaId = dramaId,
-                    restoreFocusDramaId = null,
-                ),
-            )
-        }
-    }
-
-    fun consumeDramaFocusRestore() {
-        _state.update {
-            it.copy(dramas = it.dramas.copy(restoreFocusDramaId = null))
-        }
-    }
-
-    fun openShortDrama(drama: ShortDrama) {
-        if (drama.authorSecUid.isBlank()) return
-        openAuthorProfile(
-            authorSecUid = drama.authorSecUid,
-            authorName = drama.authorName,
-            authorAvatarUrl = drama.authorAvatarUrl,
-        )
-        val sameDrama = _state.value.series.dramaId == drama.id &&
-            _state.value.series.videos.isNotEmpty()
-        _state.update {
-            it.copy(
-                dramas = it.dramas.copy(lastFocusedDramaId = drama.id),
-                series = if (sameDrama) {
-                    it.series.copy(
-                        visible = true,
-                        error = null,
-                        progress = progressStore.load(it.series.videos.map(ShortVideo::id)),
-                    )
-                } else {
-                    SeriesUiState(
-                        videoId = dramaSeriesKey(drama.id),
-                        loading = true,
-                        visible = true,
-                        title = drama.name,
-                        dramaId = drama.id,
-                    )
-                },
-            )
-        }
-        if (!sameDrama) loadDramaEpisodes(drama.id)
-    }
-
-    fun retryDramaEpisodes() {
-        val dramaId = _state.value.series.dramaId
-        if (dramaId.isBlank() || _state.value.series.loading) return
-        _state.update {
-            it.copy(
-                series = it.series.copy(
-                    loading = true,
-                    visible = true,
-                    error = null,
-                    videos = emptyList(),
-                ),
-            )
-        }
-        loadDramaEpisodes(dramaId)
-    }
-
-    fun returnToDramaSeries() {
-        val saved = _state.value.recommendationReturn
-        _state.update {
-            it.copy(
-                tab = MainTab.DRAMA,
-                overlayVisible = true,
-                accountMenuVisible = false,
-                engagement = EngagementUiState(),
-                shorts = saved?.copy(paused = false, error = null)
-                    ?: it.shorts.copy(paused = true),
-                recommendationReturn = null,
-                sidebarPlaybackReturn = null,
-                search = it.search.copy(visible = false),
-                authorVideos = it.authorVideos.copy(
-                    visible = it.authorVideos.authorSecUid.isNotBlank(),
-                ),
-                series = it.series.copy(
-                    visible = true,
-                    progress = progressStore.load(it.series.videos.map(ShortVideo::id)),
-                ),
-            )
-        }
-    }
-
-    private fun loadDramaEpisodes(dramaId: String) {
-        val key = dramaSeriesKey(dramaId)
-        viewModelScope.launch {
-            var cursor = 0L
-            var page = 0
-            val episodes = linkedMapOf<String, ShortVideo>()
-            while (page < DRAMA_EPISODE_MAX_PAGES) {
-                val result = runCatching {
-                    api.loadCollectionVideos(mixId = dramaId, cursor = cursor)
-                }
-                val pageData = result.getOrNull()
-                if (pageData == null) {
-                    val error = result.exceptionOrNull()
-                    _state.update { state ->
-                        if (state.series.videoId != key) {
-                            state
-                        } else {
-                            state.copy(
-                                series = state.series.copy(
-                                    loading = false,
-                                    error = if (episodes.isEmpty()) {
-                                        error?.toDisplayMessage("短剧剧集加载失败")
-                                            ?: "短剧剧集加载失败"
-                                    } else {
-                                        state.series.error
-                                    },
-                                ),
-                            )
-                        }
-                    }
-                    return@launch
-                }
-                pageData.videos.forEach { video -> episodes.putIfAbsent(video.id, video) }
-                val videos = episodes.values.mapIndexed { index, video ->
-                    withDramaEpisodeLabel(video, index + 1)
-                }
-                val stillOpen = _state.value.series.videoId == key
-                if (!stillOpen) return@launch
+            try {
+                val video = findNextDramaVideo()
                 _state.update { state ->
-                    if (state.series.videoId != key) {
-                        state
-                    } else {
-                        state.copy(
-                            series = state.series.copy(
-                                loading = false,
-                                videos = videos,
-                                progress = progressStore.load(videos.map(ShortVideo::id)),
-                                error = if (videos.isEmpty() && !pageData.hasMore) {
-                                    "该短剧还没有可播放剧集"
-                                } else {
-                                    null
-                                },
-                            ),
-                        )
-                    }
+                    val playback = state.dramaPlayback
+                    val videos = if (video == null) playback.videos else playback.videos + video
+                    val result = playback.copy(videos = videos, loading = false)
+                    state.copy(
+                        dramaPlayback = when {
+                            video == null -> result.copy(error = "暂时没有更多带 AI 标记的可播放短剧")
+                            advance && playback.index == snapshot.index &&
+                                playback.index < videos.lastIndex -> playbackAt(result, playback.index + 1)
+                            else -> result
+                        },
+                    )
                 }
-                if (!pageData.hasMore || pageData.videos.isEmpty() || pageData.cursor <= cursor) {
-                    break
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(
+                        dramaPlayback = it.dramaPlayback.copy(
+                            loading = false,
+                            error = error.toDisplayMessage("AI 短剧加载失败"),
+                        ),
+                    )
                 }
-                cursor = pageData.cursor
-                page += 1
             }
         }
     }
 
-    private fun dramaSeriesKey(dramaId: String): String = "drama:$dramaId"
+    private suspend fun findNextDramaVideo(): ShortVideo? {
+        var pages = 0
+        var candidates = 0
+        while (candidates < 16) {
+            if (pendingDramas.isEmpty()) {
+                if (!dramaHasMore || pages >= DRAMA_FEED_SCAN_PAGES) return null
+                val page = api.loadShortDramas(offset = dramaOffset)
+                dramaHasMore = page.hasMore && page.offset > dramaOffset
+                dramaOffset = page.offset
+                pendingDramas.addAll(page.dramas.filter { seenDramaIds.add(it.id) })
+                pages++
+                continue
+            }
+            val drama = pendingDramas.first()
+            val video = api.loadCollectionVideos(mixId = drama.id).videos.firstOrNull()
+            pendingDramas.removeFirst()
+            candidates++
+            if (video != null && _state.value.dramaPlayback.videos.none { it.id == video.id }) {
+                return video.copy(collectionId = drama.id, collectionName = drama.name)
+            }
+        }
+        return null
+    }
 
     fun openLogin() {
         showLogin(returnToAccountMenu = false)
@@ -3020,7 +2873,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private companion object {
         const val SESSION_VALIDATION_INTERVAL_MS = 60_000L
         const val SERIES_MAX_PAGES = 6
-        const val DRAMA_EPISODE_MAX_PAGES = 15
+        const val DRAMA_FEED_SCAN_PAGES = 8
         const val DOUYIN_WEB_COOKIE_URL = "https://www.douyin.com"
         const val ACCOUNT_HISTORY_WRITE_CACHE_LIMIT = 500
         const val PLAYBACK_PROGRESS_WRITE_CACHE_LIMIT = 500
