@@ -114,6 +114,7 @@ private const val SEEK_STEP_MS = 5_000L
 private const val SEEK_FAST_STEP_MS = 10_000L
 private const val SEEK_REPEAT_INTERVAL_MS = 120L
 private const val SEEK_ACCELERATION_AFTER_MS = 1_200L
+private const val DEFAULT_PLAYBACK_SPEED = 1f
 private const val AUTHOR_PROFILE_ACTION_INDEX = 3
 private const val SERIES_ACTION_INDEX = 4
 private const val BOTTOM_ACTION_COUNT = 5
@@ -211,6 +212,46 @@ fun ShortsScreen(
     val lastPrepareRequestAt = remember { LongArray(1) }
     val seekStartedAt = remember { LongArray(1) }
     val lastSeekAt = remember { LongArray(1) }
+    val rightHold = remember { RightHold() }
+    var rightHoldActive by remember { mutableStateOf(false) }
+    var rightHoldAttempt by remember { mutableIntStateOf(0) }
+    var speedBeforeRightHold by remember { mutableFloatStateOf(DEFAULT_PLAYBACK_SPEED) }
+    val rightHoldAllowed = !overlayVisible &&
+        !commentsVisible &&
+        !sidePanelVisible &&
+        !searchVisible &&
+        current != null &&
+        state.error == null &&
+        lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+    val latestRightHoldAllowed by rememberUpdatedState(rightHoldAllowed)
+
+    fun cancelRightHold() {
+        val wasFastForwarding = rightHold.cancel()
+        rightHoldActive = false
+        if (wasFastForwarding) {
+            player.setPlaybackSpeed(speedBeforeRightHold)
+        }
+    }
+
+    LaunchedEffect(rightHoldAttempt) {
+        if (rightHoldAttempt == 0) return@LaunchedEffect
+        delay(RightHold.DELAY_MS)
+        if (!latestRightHoldAllowed) {
+            rightHold.cancel()
+            rightHoldActive = false
+            return@LaunchedEffect
+        }
+        if (!rightHold.fire()) return@LaunchedEffect
+        speedBeforeRightHold = player.playbackParameters.speed
+        rightHoldActive = true
+        player.setPlaybackSpeed(RightHold.SPEED)
+    }
+
+    LaunchedEffect(rightHoldAllowed) {
+        if (!rightHoldAllowed && (rightHold.pressed || rightHoldActive)) {
+            cancelRightHold()
+        }
+    }
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -256,6 +297,8 @@ fun ShortsScreen(
         }
         player.addListener(listener)
         onDispose {
+            rightHold.cancel()
+            rightHoldActive = false
             player.removeListener(listener)
             playbackEngine.release()
         }
@@ -277,6 +320,7 @@ fun ShortsScreen(
                         true,
                     )
                 }
+                cancelRightHold()
                 player.pause()
             } else if (event == Lifecycle.Event.ON_RESUME && !latestPaused) {
                 player.play()
@@ -304,6 +348,7 @@ fun ShortsScreen(
         if (playbackEngine.play(video, urlIndex)) {
             player.playWhenReady = !state.paused
         }
+        player.setPlaybackSpeed(rightHold.speed(speedBeforeRightHold))
     }
 
     LaunchedEffect(player, state.videos, state.index, readyVideoId) {
@@ -504,21 +549,59 @@ fun ShortsScreen(
             .fillMaxSize()
             .background(Color.Black)
             .onPreviewKeyEvent { event ->
+                if (
+                    overlayVisible &&
+                    !commentsVisible &&
+                    !sidePanelVisible &&
+                    !searchVisible &&
+                    event.key == Key.Menu &&
+                    event.type == KeyEventType.KeyDown
+                ) {
+                    if (event.nativeKeyEvent.repeatCount == 0) {
+                        onHideOverlay()
+                    }
+                    return@onPreviewKeyEvent true
+                }
                 if (overlayVisible && event.type == KeyEventType.KeyDown) {
                     overlayInteractionSignals.trySend(Unit)
                 }
-                val seekKey = event.key == Key.DirectionLeft ||
-                    event.key == Key.DirectionRight
+                val rightKey = event.key == Key.DirectionRight
+                val canSeek = videoFocused &&
+                    !overlayVisible &&
+                    !commentsVisible &&
+                    !sidePanelVisible &&
+                    !searchVisible &&
+                    current != null &&
+                    state.error == null
+                if (rightKey && event.type == KeyEventType.KeyUp && rightHold.pressed) {
+                    val release = rightHold.release()
+                    rightHoldActive = false
+                    if (release.wasFastForwarding) {
+                        player.setPlaybackSpeed(speedBeforeRightHold)
+                    } else if (release.tap && canSeek) {
+                        val maxPosition = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+                        player.seekTo(
+                            (player.currentPosition + SEEK_STEP_MS).coerceIn(0L, maxPosition),
+                        )
+                    }
+                    return@onPreviewKeyEvent true
+                }
+                val seekKey = event.key == Key.DirectionLeft || rightKey
                 if (
                     !seekKey ||
-                    !videoFocused ||
-                    overlayVisible ||
-                    commentsVisible ||
-                    searchVisible ||
-                    current == null ||
-                    state.error != null
+                    !canSeek
                 ) {
                     return@onPreviewKeyEvent false
+                }
+                if (rightKey) {
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    if (
+                        event.nativeKeyEvent.repeatCount == 0 &&
+                        rightHold.press()
+                    ) {
+                        rightHoldAttempt += 1
+                    }
+                    return@onPreviewKeyEvent true
                 }
                 if (event.type == KeyEventType.KeyUp) return@onPreviewKeyEvent true
                 val now = SystemClock.elapsedRealtime()
@@ -533,10 +616,9 @@ fun ShortsScreen(
                 } else {
                     SEEK_STEP_MS
                 }
-                val direction = if (event.key == Key.DirectionLeft) -1L else 1L
                 val maxPosition = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
                 player.seekTo(
-                    (player.currentPosition + direction * step).coerceIn(0L, maxPosition),
+                    (player.currentPosition - step).coerceIn(0L, maxPosition),
                 )
                 true
             },
@@ -591,6 +673,7 @@ fun ShortsScreen(
 
                     when (event.key) {
                         Key.DirectionUp -> {
+                            cancelRightHold()
                             if (state.index > 0) {
                                 onHideOverlay()
                                 onPrevious()
@@ -601,14 +684,17 @@ fun ShortsScreen(
                         }
 
                         Key.DirectionDown -> {
+                            cancelRightHold()
                             onHideOverlay()
                             onNext()
                         }
                         Key.DirectionCenter, Key.Enter, Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> {
+                            cancelRightHold()
                             onTogglePause()
                         }
 
                         Key.Menu -> {
+                            cancelRightHold()
                             onShowOverlay()
                             focusBottomActionsRequested = true
                         }
@@ -753,6 +839,28 @@ fun ShortsScreen(
                     .align(Alignment.BottomStart)
                     .width(videoRegionWidth),
             )
+        }
+
+        if (rightHoldActive) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 24.dp),
+                shape = RoundedCornerShape(50),
+                color = Color.Black.copy(alpha = 0.66f),
+                contentColor = Color.White,
+                border = androidx.compose.foundation.BorderStroke(
+                    1.dp,
+                    Color.White.copy(alpha = 0.22f),
+                ),
+            ) {
+                Text(
+                    text = "▶▶ 2× 倍速播放",
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         }
 
         if (current != null && commentsVisible) {
@@ -952,6 +1060,17 @@ private fun ShortVideoInfo(
                         onUserInteraction()
                     }
                     when (event.key) {
+                        Key.Menu -> {
+                            if (
+                                event.type == KeyEventType.KeyDown &&
+                                event.nativeKeyEvent.repeatCount == 0
+                            ) {
+                                onUserInteraction()
+                                onDismissOverlay()
+                            }
+                            true
+                        }
+
                         Key.DirectionLeft, Key.DirectionRight -> {
                             if (event.type == KeyEventType.KeyDown) {
                                 val step = if (event.key == Key.DirectionLeft) -1 else 1
