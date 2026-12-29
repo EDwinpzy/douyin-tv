@@ -24,6 +24,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
@@ -868,11 +869,13 @@ class DouyinApi(
         }
         val dramas = response.card_list.orEmpty()
             .mapNotNull { it.series }
+            .filter { it.isAiDrama(json) }
             .mapNotNull(::mapShortDrama)
             .distinctBy(ShortDrama::id)
         ShortDramaPage(
             dramas = dramas,
-            offset = response.offset.takeIf { it > offset } ?: (offset + dramas.size),
+            offset = response.offset.takeIf { it > offset }
+                ?: (offset + response.card_list.orEmpty().size),
             hasMore = response.has_more.asHasMore(),
         )
     }
@@ -1338,6 +1341,17 @@ internal fun JsonElement?.asHasMore(): Boolean {
             primitive.content.equals("true", ignoreCase = true)
     }
     return primitive.booleanOrNull == true || primitive.intOrNull == 1
+}
+
+internal fun SeriesInfoDto.isAiDrama(json: Json): Boolean {
+    val extendedIcp = extra?.let {
+        (runCatching { json.parseToJsonElement(it) }.getOrNull() as? JsonObject)
+            ?.get("series_icp") as? JsonObject
+    }
+    val flag = series_icp?.get("is_ai")
+        ?: (extendedIcp?.get("1128") as? JsonObject)?.get("is_ai")
+        ?: extendedIcp?.get("is_ai")
+    return flag.asHasMore()
 }
 
 internal fun accountUidParam(uid: String): String =

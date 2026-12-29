@@ -412,6 +412,8 @@ data class SeriesInfoDto(
     val author: SeriesAuthorDto? = null,
     val stats: SeriesStatsDto? = null,
     val status: SeriesStatusDto? = null,
+    val series_icp: JsonObject? = null,
+    val extra: String? = null,
 )
 
 @Serializable
