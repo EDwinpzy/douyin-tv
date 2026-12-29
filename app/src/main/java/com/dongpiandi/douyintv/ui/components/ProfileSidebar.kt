@@ -2,6 +2,7 @@
 
 package com.dongpiandi.douyintv.ui.components
 
+import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -78,11 +79,14 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.dongpiandi.douyintv.model.PlaybackHistoryEntry
 import com.dongpiandi.douyintv.model.PlaybackProgress
 import com.dongpiandi.douyintv.model.ShortVideo
@@ -608,6 +612,7 @@ fun SeriesPlaylistSidebar(
                     itemsIndexed(
                         items = videos,
                         key = { _, video -> video.id },
+                        contentType = { _, _ -> "series_episode" },
                     ) { index, video ->
                         val requester = remember(video.id) { FocusRequester() }
                         SeriesEpisodeRow(
@@ -619,7 +624,7 @@ fun SeriesPlaylistSidebar(
                                 index == 0 -> firstFocusRequester
                                 else -> requester
                             },
-                            onPlay = { onPlay(video) },
+                            onPlay = onPlay,
                         )
                     }
                 }
@@ -634,29 +639,44 @@ private fun SeriesEpisodeRow(
     progress: PlaybackProgress?,
     playing: Boolean,
     focusRequester: FocusRequester,
-    onPlay: () -> Unit,
+    onPlay: (ShortVideo) -> Unit,
 ) {
+    val context = LocalContext.current
     var focused by remember { mutableStateOf(false) }
-    val rowShape = RoundedCornerShape(12.dp)
+    val coverRequest = remember(context, video.coverUrl) {
+        video.coverUrl?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .size(SERIES_THUMB_WIDTH_PX, SERIES_THUMB_HEIGHT_PX)
+                .precision(Precision.INEXACT)
+                .bitmapConfig(Bitmap.Config.RGB_565)
+                .crossfade(false)
+                .build()
+        }
+    }
+    val durationText = remember(video.durationMs, progress?.durationMs) {
+        formatDuration(progress?.durationMs ?: video.durationMs)
+    }
+    val metadataText = remember(video.id, progress, playing) {
+        if (playing) "播放中" else buildMetadata(video, progress)
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .glassSurface(
-                shape = rowShape,
-                style = GlassStyle(
-                    top = if (focused) Color(0xF03C2231) else Color(0xB81A2030),
-                    bottom = if (focused) Color(0xE01D0A13) else Color(0xA60C111B),
-                    border = if (focused) {
-                        Color.White.copy(alpha = 0.94f)
-                    } else {
-                        Color.White.copy(alpha = 0.12f)
-                    },
-                    sheen = Color.White.copy(alpha = if (focused) 0.15f else 0.055f),
-                    shadowAlpha = if (focused) 0.28f else 0.12f,
-                ),
-                elevation = if (focused) 7.dp else 2.dp,
+            .background(
+                color = if (focused) SeriesRowFocusedBg else SeriesRowIdleBg,
+                shape = SeriesRowShape,
+            )
+            .border(
+                width = if (focused) 1.5.dp else 1.dp,
+                color = if (focused) SeriesRowFocusedBorder else SeriesRowIdleBorder,
+                shape = SeriesRowShape,
             )
             .focusRequester(focusRequester)
+            .focusProperties {
+                left = FocusRequester.Cancel
+                right = FocusRequester.Cancel
+            }
             .onFocusChanged { focused = it.isFocused }
             .focusable()
             .onPreviewKeyEvent { event ->
@@ -664,7 +684,7 @@ private fun SeriesEpisodeRow(
                     (event.key == Key.DirectionCenter || event.key == Key.Enter) &&
                     event.type == KeyEventType.KeyDown
                 ) {
-                    if (event.nativeKeyEvent.repeatCount == 0) onPlay()
+                    if (event.nativeKeyEvent.repeatCount == 0) onPlay(video)
                     true
                 } else {
                     false
@@ -677,12 +697,12 @@ private fun SeriesEpisodeRow(
             modifier = Modifier
                 .width(112.dp)
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(SeriesThumbShape)
                 .background(Color(0xFF11151E)),
         ) {
-            video.coverUrl?.let { coverUrl ->
+            coverRequest?.let { request ->
                 AsyncImage(
-                    model = coverUrl,
+                    model = request,
                     contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
@@ -692,14 +712,7 @@ private fun SeriesEpisodeRow(
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.Black.copy(alpha = 0.34f),
-                                    Color.Black.copy(alpha = 0.52f),
-                                ),
-                            ),
-                        ),
+                        .background(SeriesPlayingScrim),
                 )
                 Text(
                     text = "播放中",
@@ -713,7 +726,7 @@ private fun SeriesEpisodeRow(
                 )
             }
             Text(
-                text = formatDuration(progress?.durationMs ?: video.durationMs),
+                text = durationText,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(horizontal = 4.dp, vertical = 3.dp),
@@ -746,7 +759,7 @@ private fun SeriesEpisodeRow(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = if (playing) "播放中" else buildMetadata(video, progress),
+                text = metadataText,
                 color = if (playing) Accent else TextSecondary,
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontSize = 9.5.sp,
@@ -759,6 +772,16 @@ private fun SeriesEpisodeRow(
         }
     }
 }
+
+private val SeriesRowShape = RoundedCornerShape(12.dp)
+private val SeriesThumbShape = RoundedCornerShape(8.dp)
+private val SeriesRowFocusedBg = Color(0xE83A1E2D)
+private val SeriesRowIdleBg = Color(0xB8141A26)
+private val SeriesRowFocusedBorder = Color(0xF0FFFFFF)
+private val SeriesRowIdleBorder = Color(0x1FFFFFFF)
+private val SeriesPlayingScrim = Color(0x70000000)
+private const val SERIES_THUMB_WIDTH_PX = 224
+private const val SERIES_THUMB_HEIGHT_PX = 126
 
 @Composable
 private fun ProfileIdentity(
