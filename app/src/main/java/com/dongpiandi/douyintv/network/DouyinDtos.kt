@@ -34,6 +34,7 @@ data class AwemeDto(
     val mix_info: MixInfoDto? = null,
     val series_info: SeriesInfoDto? = null,
     val series_basic_info: SeriesBasicInfoDto? = null,
+    val series_play_info: SeriesPlayInfoDto? = null,
     val is_aigc_media: Boolean = false,
     val text_extra: List<TextExtraDto>? = null,
 )
@@ -41,6 +42,17 @@ data class AwemeDto(
 @Serializable
 data class SeriesBasicInfoDto(
     val series_id: String? = null,
+)
+
+@Serializable
+data class SeriesPlayInfoDto(
+    val series_aweme_index: Int = 0,
+    val item_title_prefix: SeriesTitlePrefixDto? = null,
+)
+
+@Serializable
+data class SeriesTitlePrefixDto(
+    val text: String = "",
 )
 
 @Serializable
@@ -233,6 +245,7 @@ data class MixInfoDto(
 data class MixStatsDto(
     val play_vv: Long = 0,
     val play_count: Long = 0,
+    val current_episode: Int = 0,
     val updated_to_episode: Int = 0,
     val total: Int = 0,
 )

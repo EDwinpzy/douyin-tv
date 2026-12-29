@@ -2,6 +2,7 @@ package com.dongpiandi.douyintv.ui
 
 import com.dongpiandi.douyintv.model.ShortVideo
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class DramaEpisodeLabelTest {
@@ -26,7 +27,71 @@ class DramaEpisodeLabelTest {
         assertEquals(original, withDramaEpisodeLabel(original, 3))
     }
 
-    private fun video(description: String) = ShortVideo(
+    @Test
+    fun formatsEpisodeAndSeasonBadgesForDramaInfoCard() {
+        assertEquals(
+            "第7集",
+            formatDramaEpisodeBadge(video("我只是想安静的修学分", episodeNumber = 7)),
+        )
+        assertEquals(
+            "第1-5集",
+            formatDramaEpisodeBadge(video("自制美剧《SecretCrush》1-5合集纯享版 #ai短剧")),
+        )
+        assertEquals(
+            "第1-4集",
+            formatDramaEpisodeBadge(video("《一碗泡面卖到古代》EP1-EP4合集")),
+        )
+        assertEquals(
+            "第1-5集",
+            formatDramaEpisodeBadge(video("渡灵1-5超长版 #即梦AI创作者成长计划")),
+        )
+        assertEquals(
+            "第1集",
+            formatDramaEpisodeBadge(video("01丨我的龙蛋为什么孵了两年还没出来啊！")),
+        )
+        assertEquals(
+            "第1季 · 第18集",
+            formatDramaEpisodeBadge(video("《孟德爱情故事》第一季 第十八集 #ai")),
+        )
+        assertEquals(
+            "第2季 · 第15集",
+            formatDramaEpisodeBadge(video("我在H国开KTV-第二季15")),
+        )
+        assertEquals(
+            "第2季 · 第3集",
+            formatDramaEpisodeBadge(video("都市异闻 S2E03")),
+        )
+        assertEquals(
+            "第2季 · 第18集",
+            formatDramaEpisodeBadge(
+                video("《孟德爱情故事》第二季", episodeTitlePrefix = "第18集"),
+            ),
+        )
+        assertEquals(
+            "第5集",
+            formatDramaEpisodeBadge(video("原创先导片", episodeTitlePrefix = "第5集")),
+        )
+        assertEquals(
+            "第26集",
+            formatDramaEpisodeBadge(
+                video("《恰巧告诉你》8-24 精致蹲坑版", episodeTitlePrefix = "第26集"),
+            ),
+        )
+        assertEquals(
+            "共60集",
+            formatDramaEpisodeBadge(video("原创先导片", totalEpisodes = 60)),
+        )
+        assertNull(formatDramaEpisodeBadge(video("奶爸计划 1.0 #即梦ai创作者成长计划")))
+        assertNull(formatDramaEpisodeBadge(video("原创先导片", episodeTitlePrefix = "第0集")))
+        assertNull(formatDramaEpisodeBadge(video("原创先导片")))
+    }
+
+    private fun video(
+        description: String,
+        episodeNumber: Int = 0,
+        totalEpisodes: Int = 0,
+        episodeTitlePrefix: String = "",
+    ) = ShortVideo(
         id = "v1",
         description = description,
         authorName = "酷匠剧场",
@@ -37,5 +102,8 @@ class DramaEpisodeLabelTest {
         durationMs = 60_000L,
         likeCount = 0L,
         commentCount = 0L,
+        episodeNumber = episodeNumber,
+        totalEpisodes = totalEpisodes,
+        episodeTitlePrefix = episodeTitlePrefix,
     )
 }

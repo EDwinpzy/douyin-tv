@@ -18,6 +18,9 @@ data class ShortVideo(
     val remoteProgressMs: Long = 0,
     val collectionId: String = "",
     val collectionName: String = "",
+    val episodeNumber: Int = 0,
+    val totalEpisodes: Int = 0,
+    val episodeTitlePrefix: String = "",
 ) {
     val aspectRatio: Float?
         get() = if (videoWidth > 0 && videoHeight > 0) {

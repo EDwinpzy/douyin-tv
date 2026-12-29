@@ -133,6 +133,8 @@ fun DouyinTvApp(viewModel: MainViewModel) {
                 ShortsScreen(
                     state = playback,
                     selectedTab = state.tab,
+                    showDramaMeta = state.tab == MainTab.DRAMA ||
+                        (state.shorts.source == ShortsSource.SERIES && state.series.fromDramaFeed),
                     engagement = state.engagement,
                     danmakuEnabled = state.danmakuEnabled,
                     overlayVisible = state.overlayVisible,

@@ -95,6 +95,7 @@ import com.dongpiandi.douyintv.ui.components.PlaybackProgressIndicator
 import com.dongpiandi.douyintv.ui.components.TopChrome
 import com.dongpiandi.douyintv.ui.components.glassSurface
 import com.dongpiandi.douyintv.ui.formatCount
+import com.dongpiandi.douyintv.ui.formatDramaEpisodeBadge
 import com.dongpiandi.douyintv.ui.isSidebarPlayback
 import com.dongpiandi.douyintv.ui.theme.FocusRing
 import com.dongpiandi.douyintv.ui.theme.Panel
@@ -122,6 +123,7 @@ private const val DEFAULT_BOTTOM_ACTION_INDEX = SERIES_ACTION_INDEX
 fun ShortsScreen(
     state: ShortsUiState,
     selectedTab: MainTab,
+    showDramaMeta: Boolean = false,
     engagement: EngagementUiState,
     danmakuEnabled: Boolean,
     overlayVisible: Boolean,
@@ -694,6 +696,7 @@ fun ShortsScreen(
             ) {
                 ShortVideoInfo(
                     video = current,
+                    showDramaMeta = showDramaMeta,
                     favoriteSelected = current.id in favoriteIds,
                     favoritePending = current.id in favoritePendingIds,
                     watchLaterSelected = current.id in watchLaterIds,
@@ -826,6 +829,7 @@ private fun PlaybackProgressReporter(
 @Composable
 private fun ShortVideoInfo(
     video: ShortVideo,
+    showDramaMeta: Boolean,
     favoriteSelected: Boolean,
     favoritePending: Boolean,
     watchLaterSelected: Boolean,
@@ -890,14 +894,30 @@ private fun ShortVideoInfo(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.width(12.dp))
-            Text(
-                text = "赞 ${formatCount(video.likeCount)} · 评论 ${formatCount(video.commentCount)}",
-                color = TextSecondary.copy(alpha = 0.9f),
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            val metaText = if (showDramaMeta) {
+                remember(
+                    video.id,
+                    video.description,
+                    video.collectionName,
+                    video.episodeNumber,
+                    video.totalEpisodes,
+                    video.episodeTitlePrefix,
+                ) {
+                    formatDramaEpisodeBadge(video)
+                }
+            } else {
+                "赞 ${formatCount(video.likeCount)} · 评论 ${formatCount(video.commentCount)}"
+            }
+            if (!metaText.isNullOrBlank()) {
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = metaText,
+                    color = TextSecondary.copy(alpha = 0.9f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         Spacer(Modifier.height(13.dp))
         Box(

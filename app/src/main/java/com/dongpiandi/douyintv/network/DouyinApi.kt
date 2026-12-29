@@ -1226,6 +1226,25 @@ class DouyinApi(
                 dto.mix_info?.title,
                 dto.series_info?.series_name,
             ).firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty(),
+            episodeNumber = listOf(
+                dto.series_play_info?.series_aweme_index ?: 0,
+                dto.mix_info?.statis?.current_episode ?: 0,
+                dto.mix_info?.stats?.current_episode ?: 0,
+                dto.mix_info?.statistics?.current_episode ?: 0,
+            ).firstOrNull { it > 0 } ?: 0,
+            totalEpisodes = listOf(
+                dto.series_info?.stats?.total_episode ?: 0,
+                dto.series_info?.stats?.updated_to_episode ?: 0,
+                dto.mix_info?.statis?.updated_to_episode ?: 0,
+                dto.mix_info?.statis?.total ?: 0,
+                dto.mix_info?.stats?.updated_to_episode ?: 0,
+                dto.mix_info?.stats?.total ?: 0,
+                dto.mix_info?.statistics?.updated_to_episode ?: 0,
+                dto.mix_info?.statistics?.total ?: 0,
+                dto.mix_info?.aweme_count ?: 0,
+                dto.mix_info?.video_count ?: 0,
+            ).firstOrNull { it > 0 } ?: 0,
+            episodeTitlePrefix = dto.series_play_info?.item_title_prefix?.text?.trim().orEmpty(),
         )
     }
 
