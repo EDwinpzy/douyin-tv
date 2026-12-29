@@ -222,7 +222,7 @@ v0.3.14 的播放与界面优化只做了构建、单元测试、Lint 与模拟�
 | --- | --- | --- |
 | Debug 构建 | PASS | `:app:assembleDebug` 成功 |
 | JVM 单元测试 | PASS | 110 个测试通过；覆盖签名、DTO、AI 短剧筛选、信息卡片集数/季数、评论面板宽度、播放进度、弹幕调度/时间线、预载策略与设备分档 |
-| Android Lint | PASS | 0 errors，16 warnings |
+| Android Lint | PASS | 0 errors，17 warnings |
 | 模拟器崩溃缓冲 | PASS | 未发现应用 FATAL |
 | v0.3.14 覆盖安装与冷启动 | PASS | S621 `install -r` 成功，`versionName=0.3.14`、`versionCode=18`，`MainActivity` 为前台，无 FATAL/ANR |
 | v0.3.14 预载源复用 | PASS | 冷启动首帧 1703ms（无预载）；随后下切/上切首帧 604ms、287ms、307ms，全部 `preloaded=true` |
