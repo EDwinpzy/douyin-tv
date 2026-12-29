@@ -20,6 +20,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -263,6 +264,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var dramaHasMore = true
     private val pendingDramas = ArrayDeque<ShortDrama>()
     private val seenDramaIds = mutableSetOf<String>()
+    private var dramaLoadJob: Job? = null
     private var engagementJob: Job? = null
     private var searchJob: Job? = null
     private var pendingVoiceOpenQuery: String? = null
@@ -1018,9 +1020,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val snapshot = _state.value
         val current = snapshot.activePlayback.current ?: return
         val series = snapshot.series
+        val fromDramaFeed = snapshot.tab == MainTab.DRAMA ||
+            (snapshot.shorts.source == ShortsSource.SERIES && series.fromDramaFeed)
         if (series.loading) return
         if (!force && series.videoId == current.id && series.videos.isNotEmpty()) {
-            _state.update { it.copy(series = it.series.copy(visible = true, error = null)) }
+            _state.update {
+                it.copy(
+                    series = it.series.copy(
+                        visible = true,
+                        error = null,
+                        fromDramaFeed = fromDramaFeed,
+                    ),
+                )
+            }
             return
         }
         _state.update {
@@ -1029,14 +1041,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     videoId = current.id,
                     loading = true,
                     visible = true,
-                    fromDramaFeed = snapshot.tab == MainTab.DRAMA,
+                    fromDramaFeed = fromDramaFeed,
                 ),
             )
         }
         viewModelScope.launch {
-            runCatching {
-                if (snapshot.tab == MainTab.DRAMA) {
-                    val videos = api.loadCollectionVideos(mixId = current.collectionId).videos
+            runCancellableCatching {
+                if (fromDramaFeed) {
+                    val videos = current.collectionId
+                        .takeIf { it.isNotBlank() }
+                        ?.let { mixId -> loadFullCollectionVideos(mixId) }
+                        .orEmpty()
                     videos.takeIf { it.isNotEmpty() }?.let {
                         SeriesPlaylist(
                             title = current.collectionName,
@@ -1107,9 +1122,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun resolveCurrentSeries(current: ShortVideo): SeriesPlaylist? {
         val forced = if (current.collectionId.isNotBlank()) {
-            runCatching { api.loadCollectionVideos(mixId = current.collectionId) }
+            runCancellableCatching { loadFullCollectionVideos(mixId = current.collectionId) }
                 .getOrNull()
-                ?.videos
                 .orEmpty()
         } else {
             emptyList()
@@ -1143,7 +1157,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             cursor = result.cursor
             page += 1
         }
-        val official = runCatching {
+        val official = runCancellableCatching {
             api.loadAuthorCollections(authorSecUid = current.authorSecUid)
         }.getOrNull()?.collections.orEmpty()
         val matchedCollection = official.firstOrNull { collection ->
@@ -1152,9 +1166,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val officialVideos = if (matchedCollection == null) {
             emptyList()
         } else {
-            runCatching { api.loadCollectionVideos(mixId = matchedCollection.id) }
+            runCancellableCatching { loadFullCollectionVideos(mixId = matchedCollection.id) }
                 .getOrNull()
-                ?.videos
                 .orEmpty()
         }
         Log.d(
@@ -1169,6 +1182,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             candidates = candidates.values.toList(),
             forced = officialVideos,
         )
+    }
+
+    private suspend fun loadFullCollectionVideos(mixId: String): List<ShortVideo> {
+        val videos = linkedMapOf<String, ShortVideo>()
+        var cursor = 0L
+        var page = 0
+        while (page < COLLECTION_MAX_PAGES) {
+            val result = try {
+                api.loadCollectionVideos(mixId = mixId, cursor = cursor)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (videos.isEmpty()) throw error
+                Log.w(TAG, "collection load stopped after partial page mixId=$mixId pages=$page", error)
+                break
+            }
+            result.videos.forEach { video -> videos.putIfAbsent(video.id, video) }
+            if (!result.hasMore || result.videos.isEmpty() || result.cursor <= cursor) break
+            cursor = result.cursor
+            page += 1
+        }
+        return videos.values.toList()
     }
 
     fun playSeriesEpisode(video: ShortVideo) {
@@ -1542,7 +1577,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshShorts() {
         if (_state.value.tab == MainTab.DRAMA) {
-            loadDramaVideo(advance = true)
+            val previousJob = dramaLoadJob
+            dramaLoadJob = viewModelScope.launch {
+                previousJob?.cancelAndJoin()
+                resetDramaFeedScan()
+                val loadingState = ShortsUiState(loading = true)
+                _state.update { it.copy(dramaPlayback = loadingState) }
+                performDramaLoad(snapshot = loadingState, advance = false)
+            }
         } else {
             loadShorts(reset = true)
         }
@@ -1556,65 +1598,77 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun loadDramaVideo(advance: Boolean = false) {
         val snapshot = _state.value.dramaPlayback
-        if (snapshot.loading) return
-        if (!dramaHasMore && pendingDramas.isEmpty() && snapshot.error != null) {
-            dramaOffset = 0
-            dramaHasMore = true
+        if (dramaLoadJob?.isActive == true) return
+        if (!advance && snapshot.videos.isEmpty() && snapshot.error != null) {
+            resetDramaFeedScan()
         }
         _state.update { it.copy(dramaPlayback = snapshot.copy(loading = true, error = null)) }
-        viewModelScope.launch {
-            try {
-                val video = findNextDramaVideo()
-                _state.update { state ->
-                    val playback = state.dramaPlayback
-                    val videos = if (video == null) playback.videos else playback.videos + video
-                    val result = playback.copy(videos = videos, loading = false)
-                    state.copy(
-                        dramaPlayback = when {
-                            video == null -> result.copy(error = "暂时没有更多带 AI 标记的可播放短剧")
-                            advance && playback.index == snapshot.index &&
-                                playback.index < videos.lastIndex -> playbackAt(result, playback.index + 1)
-                            else -> result
-                        },
-                    )
-                }
-            } catch (error: kotlinx.coroutines.CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                _state.update {
-                    it.copy(
-                        dramaPlayback = it.dramaPlayback.copy(
-                            loading = false,
-                            error = error.toDisplayMessage("AI 短剧加载失败"),
-                        ),
-                    )
-                }
+        dramaLoadJob = viewModelScope.launch {
+            performDramaLoad(snapshot = snapshot, advance = advance)
+        }
+    }
+
+    private suspend fun performDramaLoad(snapshot: ShortsUiState, advance: Boolean) {
+        try {
+            val video = findNextDramaVideo()
+            _state.update { state ->
+                val playback = state.dramaPlayback
+                val videos = if (video == null) playback.videos else playback.videos + video
+                val result = playback.copy(videos = videos, loading = false)
+                state.copy(
+                    dramaPlayback = when {
+                        video == null && videos.isEmpty() ->
+                            result.copy(error = "暂无可播放的 AI 短剧")
+                        advance && playback.index == snapshot.index &&
+                            playback.index < videos.lastIndex -> playbackAt(result, playback.index + 1)
+                        else -> result
+                    },
+                )
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            _state.update {
+                it.copy(
+                    dramaPlayback = it.dramaPlayback.copy(
+                        loading = false,
+                        error = error.toDisplayMessage("AI 短剧加载失败"),
+                    ),
+                )
             }
         }
     }
 
+    private fun resetDramaFeedScan() {
+        dramaOffset = 0
+        dramaHasMore = true
+        pendingDramas.clear()
+        seenDramaIds.clear()
+    }
+
     private suspend fun findNextDramaVideo(): ShortVideo? {
-        var pages = 0
-        var candidates = 0
-        while (candidates < 16) {
+        while (true) {
             if (pendingDramas.isEmpty()) {
-                if (!dramaHasMore || pages >= DRAMA_FEED_SCAN_PAGES) return null
+                if (!dramaHasMore) return null
                 val page = api.loadShortDramas(offset = dramaOffset)
                 dramaHasMore = page.hasMore && page.offset > dramaOffset
                 dramaOffset = page.offset
                 pendingDramas.addAll(page.dramas.filter { seenDramaIds.add(it.id) })
-                pages++
                 continue
             }
-            val drama = pendingDramas.first()
-            val video = api.loadCollectionVideos(mixId = drama.id).videos.firstOrNull()
-            pendingDramas.removeFirst()
-            candidates++
+            val drama = pendingDramas.removeFirst()
+            val video = try {
+                api.loadCollectionVideos(mixId = drama.id).videos.firstOrNull()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w(TAG, "drama candidate failed id=${drama.id}", error)
+                null
+            }
             if (video != null && _state.value.dramaPlayback.videos.none { it.id == video.id }) {
                 return video.copy(collectionId = drama.id, collectionName = drama.name)
             }
         }
-        return null
     }
 
     fun openLogin() {
@@ -2873,7 +2927,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private companion object {
         const val SESSION_VALIDATION_INTERVAL_MS = 60_000L
         const val SERIES_MAX_PAGES = 6
-        const val DRAMA_FEED_SCAN_PAGES = 8
+        const val COLLECTION_MAX_PAGES = 15
         const val DOUYIN_WEB_COOKIE_URL = "https://www.douyin.com"
         const val ACCOUNT_HISTORY_WRITE_CACHE_LIMIT = 500
         const val PLAYBACK_PROGRESS_WRITE_CACHE_LIMIT = 500
@@ -2882,3 +2936,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
 }
+
+private inline fun <T> runCancellableCatching(block: () -> T): Result<T> =
+    try {
+        Result.success(block())
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Throwable) {
+        Result.failure(error)
+    }

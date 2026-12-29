@@ -216,7 +216,7 @@ fun DouyinTvApp(viewModel: MainViewModel) {
                 onPlayFavorite = viewModel::playFavorite,
                 onPlayMyVideo = viewModel::playMyVideo,
                 onLogout = viewModel::logout,
-                currentVideoId = state.shorts.current?.id,
+                currentVideoId = playback.current?.id,
                 restoreFocusVideoId = sidebarReturn
                     ?.takeIf { it.kind == SidebarKind.MY_HOME }
                     ?.videoId,
@@ -244,7 +244,7 @@ fun DouyinTvApp(viewModel: MainViewModel) {
                 collectionsError = state.authorVideos.collectionsError,
                 collectionsHasMore = state.authorVideos.collectionsHasMore,
                 openingCollectionId = state.authorVideos.openingCollectionId,
-                currentVideoId = state.shorts.current?.id,
+                currentVideoId = playback.current?.id,
                 onClose = viewModel::closeAuthorVideos,
                 onTabSelected = viewModel::selectAuthorTab,
                 onRetryProfile = viewModel::retryAuthorProfile,
