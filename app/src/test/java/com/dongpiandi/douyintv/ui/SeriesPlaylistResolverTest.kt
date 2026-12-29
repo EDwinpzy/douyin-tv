@@ -44,6 +44,56 @@ class SeriesPlaylistResolverTest {
     }
 
     @Test
+    fun extractsQuotedDramaTitleFromLongCaption() {
+        val parsed = SeriesPlaylistResolver.parseTitle(
+            "《偏偏是我的老师》-相亲竟然遇见高中老师，这也太社死了！ #ai #爱情 #甜剧",
+        )
+
+        assertEquals("偏偏是我的老师", parsed.base)
+        assertEquals("偏偏是我的老师", parsed.display)
+        assertNull(parsed.episode)
+    }
+
+    @Test
+    fun keepsQuotedDramaSeasonsDistinct() {
+        val firstSeason = SeriesPlaylistResolver.parseTitle("《孟德爱情故事》第一季 第18集")
+        val secondSeason = SeriesPlaylistResolver.parseTitle("《孟德爱情故事》第二季 第1集")
+
+        assertEquals("孟德爱情故事第1季", firstSeason.base)
+        assertEquals("孟德爱情故事 第1季", firstSeason.display)
+        assertEquals(18, firstSeason.episode)
+        assertEquals("孟德爱情故事第2季", secondSeason.base)
+        assertEquals("孟德爱情故事 第2季", secondSeason.display)
+        assertEquals(1, secondSeason.episode)
+    }
+
+    @Test
+    fun groupsUncollectedDramaVideosByQuotedTitle() {
+        val current = video(
+            "current",
+            "《偏偏是我的老师》-相亲竟然遇见高中老师，这也太社死了！ #ai #爱情 #甜剧",
+        )
+        val candidates = listOf(
+            video("ep3", "《偏偏是我的老师》第3集：误会终于解开了 #ai短剧"),
+            video("ep2", "偏偏是我的老师 第2集"),
+            video("ep1", "《偏偏是我的老师》第1集：相亲对象是高中老师 #ai短剧"),
+            current,
+            video("other", "《今天吃什么》-探店日记 #美食"),
+        )
+
+        val playlist = SeriesPlaylistResolver.resolve(
+            current = current,
+            candidates = candidates,
+        )
+
+        assertEquals(
+            listOf("current", "ep1", "ep2", "ep3"),
+            playlist?.videos?.map(ShortVideo::id),
+        )
+        assertEquals("偏偏是我的老师", playlist?.title)
+    }
+
+    @Test
     fun keepsNonEpisodeDigitsInsideTitle() {
         val parsed = SeriesPlaylistResolver.parseTitle("2024年度回顾")
         assertEquals("2024年度回顾", parsed.base)

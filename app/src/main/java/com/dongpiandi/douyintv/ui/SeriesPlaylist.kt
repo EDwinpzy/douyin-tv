@@ -56,6 +56,7 @@ internal object SeriesPlaylistResolver {
         Regex("([0-9]{1,4})\\s*集\\s*(?:全|完)"),
     )
     private val seasonWithTrailingEpisodePattern = Regex("第\\s*[0-9零〇一二两三四五六七八九十百]+\\s*季\\s*[-—_·\\s]*([0-9]{1,3})(?![0-9])")
+    private val leadingQuotedTitlePattern = Regex("^\\s*《([^《》]+)》")
     private val nonKeyChars = Regex("[^\\p{L}\\p{N}]")
     private val trailingSeparators = Regex("[\\s\\-—_|｜:：,，;；/\\\\]+$")
     private val leadingSeparators = Regex("^[\\s\\-—_|｜:：,，;；/\\\\]+")
@@ -104,9 +105,23 @@ internal object SeriesPlaylistResolver {
             }
             append(withoutTags, cursor, withoutTags.length)
         }
+        val display = displayTitle(stripped)
+        val quotedDisplay = leadingQuotedTitlePattern
+            .find(display)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.let(::displayTitle)
+        val quotedBase = quotedDisplay?.let(::normalizeKey)
+        val season = parseSeason(stripped)
+        val canonicalBase = quotedBase
+            ?.takeIf { it.length >= MIN_EXACT_KEY_LENGTH }
+            ?.let { base -> if (season == null) base else "${base}第${season}季" }
+        val canonicalDisplay = quotedDisplay
+            ?.takeIf { canonicalBase != null }
+            ?.let { title -> if (season == null) title else "$title 第${season}季" }
         return SeriesTitle(
-            base = normalizeKey(stripped),
-            display = displayTitle(stripped),
+            base = canonicalBase ?: normalizeKey(stripped),
+            display = canonicalDisplay.orEmpty().ifBlank { display },
             episode = markers.firstOrNull()
                 ?.groupValues
                 ?.getOrNull(1)
@@ -252,8 +267,31 @@ internal object SeriesPlaylistResolver {
         }
         if (matched.size < 2) return null
 
+        val numberedCandidateAges = matched.filter {
+            it.priority == 1 && it.title.episode != null
+        }
+        fun sortEpisode(entry: Entry): Double {
+            entry.title.episode?.let { return it.toDouble() }
+            if (entry.priority != 1 || numberedCandidateAges.isEmpty()) {
+                return Double.MAX_VALUE
+            }
+            val older = numberedCandidateAges.filter { it.age < entry.age }
+            val newer = numberedCandidateAges.filter { it.age > entry.age }
+            return when {
+                older.isEmpty() && newer.isNotEmpty() ->
+                    newer.minOf { it.title.episode!! } - 0.5
+                newer.isEmpty() && older.isNotEmpty() ->
+                    older.maxOf { it.title.episode!! } + 0.5
+                older.isNotEmpty() && newer.isNotEmpty() -> {
+                    val previous = older.maxOf { it.title.episode!! }
+                    val next = newer.minOf { it.title.episode!! }
+                    if (previous < next) (previous + next) / 2.0 else previous + 0.25
+                }
+                else -> Double.MAX_VALUE
+            }
+        }
         val sorted = matched.sortedWith(
-            compareBy<Entry> { it.title.episode ?: Int.MAX_VALUE }
+            compareBy<Entry>(::sortEpisode)
                 .thenBy { it.priority }
                 .thenBy { it.age },
         )

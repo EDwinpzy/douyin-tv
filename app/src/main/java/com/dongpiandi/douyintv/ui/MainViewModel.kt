@@ -1050,16 +1050,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCancellableCatching {
                 if (fromDramaFeed) {
-                    val videos = current.collectionId
+                    val officialVideos = current.collectionId
                         .takeIf { it.isNotBlank() }
-                        ?.let { mixId -> loadFullCollectionVideos(mixId) }
+                        ?.let { mixId ->
+                            runCancellableCatching { loadFullCollectionVideos(mixId) }
+                                .getOrNull()
+                        }
                         .orEmpty()
-                    videos.takeIf { it.isNotEmpty() }?.let {
+                    officialVideos.takeIf { it.isNotEmpty() }?.let {
                         SeriesPlaylist(
                             title = current.collectionName,
                             videos = it.mapIndexed { index, video -> withDramaEpisodeLabel(video, index + 1) },
                         )
-                    }
+                    } ?: resolveCurrentSeries(
+                        current = current,
+                        officialCollectionVideos = officialVideos,
+                    )
                 } else {
                     resolveCurrentSeries(current)
                 }
@@ -1122,8 +1128,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun resolveCurrentSeries(current: ShortVideo): SeriesPlaylist? {
-        val forced = if (current.collectionId.isNotBlank()) {
+    private suspend fun resolveCurrentSeries(
+        current: ShortVideo,
+        officialCollectionVideos: List<ShortVideo>? = null,
+    ): SeriesPlaylist? {
+        val forced = officialCollectionVideos ?: if (current.collectionId.isNotBlank()) {
             runCancellableCatching { loadFullCollectionVideos(mixId = current.collectionId) }
                 .getOrNull()
                 .orEmpty()
